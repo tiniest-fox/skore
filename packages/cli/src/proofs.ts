@@ -1,12 +1,13 @@
-// `orkatest proofs publish | read | fetch`: a checkout's unit proofs and prints, carried to
-// another machine through `origin`.
+// `orkatest proofs publish | read | fetch <command>…`: a checkout's unit proofs and prints,
+// carried to another machine through `origin`. The command is the run's, as it is written
+// there, so the records are the ones its stages are kept under.
 //
 // The records stay on the machine that made them, so CI sees none of them, and a CI job
 // that runs the suite runs everything — the safe default. To let CI skip what a laptop
 // already proved, publish the records with the commit and fetch them on CI before the run:
 //
-//   orkatest proofs publish                       after the commit, with nothing uncommitted
-//   orkatest proofs fetch [--prints-from <tree>]  on CI, then run `orkatest …` as usual
+//   orkatest proofs publish 'pnpm test'                       after the commit, nothing uncommitted
+//   orkatest proofs fetch [--prints-from <tree>] 'pnpm test'  on CI, then run it as usual
 //
 // The published text is one line per unit, `<label>\t<platform part>\t<unit>`, under
 // `refs/passes/<HEAD^{tree}>`, with the prints beside it under `prints/`. The commit's tree
@@ -25,8 +26,11 @@ import { printKey, unitKey } from "@orkatest/core/keys"
 import { platformPart } from "@orkatest/core/machine"
 import { openStore, type PackedFile } from "@orkatest/core/store"
 import { git, gitSays, workingTree } from "@orkatest/core/tree"
+import { labelOf } from "./label.ts"
 import { parse, storeDir } from "./options.ts"
+import { PLUGINS, RESOLVERS } from "./plugins.ts"
 import { Refused } from "./refused.ts"
+import { resolveAll } from "./resolve.ts"
 
 /** Where one tree's records are kept, here and on `origin`. */
 const proofsRef = (tree: string): string => `refs/passes/${tree}`
@@ -133,16 +137,39 @@ const printsFrom = (args: readonly string[]): { from?: string; rest: readonly st
   return { from, rest: args.filter((_, i) => i !== at && i !== at + 1) }
 }
 
+const USAGE =
+  "proofs publish | read | fetch [--prints-from <tree>] [run options] <command>…, the run's command as written"
+
+/** The label of every claimed stage `commands` resolve to, each once; `given` alone where named. */
+const labelsOf = (
+  root: string,
+  commands: readonly string[],
+  given: string | undefined,
+): readonly string[] => {
+  if (given !== undefined) return [given]
+  const stages = resolveAll(root, commands, RESOLVERS, PLUGINS)
+  const labels = stages.flatMap((stage) => {
+    const plugin = PLUGINS.find((p) => p.claims(stage))
+    return plugin === undefined ? [] : [labelOf(root, plugin, stage, undefined)]
+  })
+  return [...new Set(labels)]
+}
+
 export const proofs = (root: string, args: readonly string[]): Promise<number> => {
   const { from, rest } = printsFrom(args)
   const parsed = parse(rest)
-  const [verb, ...extra] = parsed.commands
-  if (extra.length > 0) throw new Refused(`proofs ${verb ?? ""} takes no command`)
+  const [verb, ...commands] = parsed.commands
   if (from !== undefined && verb !== "fetch") throw new Refused("--prints-from is for fetch")
+  if (verb !== "publish" && verb !== "read" && verb !== "fetch") throw new Refused(USAGE)
+  const labels = labelsOf(root, commands, parsed.label)
+  if (labels.length === 0)
+    throw new Refused(
+      `proofs ${verb}: name the run's command, or a --label, so its records are found`,
+    )
   const store = openStore(storeDir(root, parsed.store))
-  const label = parsed.label ?? "vitest"
   const part = platformPart(store.machine, parsed.across)
-  const prints = printKey({ label, machine: store.machine, sealed: parsed.sealed })
+  const printsOf = (label: string) =>
+    printKey({ label, machine: store.machine, sealed: parsed.sealed })
   const head = headTree(root)
 
   if (verb === "publish") {
@@ -153,61 +180,64 @@ export const proofs = (root: string, args: readonly string[]): Promise<number> =
       throw new Refused(`commit first — the proofs are published for the commit:\n${dirty}`)
     return (async () => {
       const tree = workingTree(root, parsed.ignoreGenerated)
-      const units = await store.proven(
-        unitKey({ tree, label, machine: store.machine, across: parsed.across }),
-      )
-      const files = await store.packed(prints)
-      if (units.length === 0 && files.length === 0) {
+      const lines: string[] = []
+      const files: PackedFile[] = []
+      for (const label of labels) {
+        // oxlint-disable-next-line no-await-in-loop -- one label at a time, a few at most
+        const units = await store.proven(
+          unitKey({ tree, label, machine: store.machine, across: parsed.across }),
+        )
+        lines.push(...units.toSorted().map((u) => `${label}\t${part}\t${u}\n`))
+        // oxlint-disable-next-line no-await-in-loop -- as above
+        files.push(...(await store.packed(printsOf(label))))
+      }
+      if (lines.length === 0 && files.length === 0) {
         console.error(`nothing proven or printed on ${head}; published nothing.`)
         return 0
       }
-      const text = units
-        .toSorted()
-        .map((u) => `${label}\t${part}\t${u}\n`)
-        .join("")
-      publishTo(root, head, text, files)
+      publishTo(root, head, lines.join(""), files)
       const count = files.filter((f) => f.name.endsWith(".json")).length
       console.error(
-        `published ${String(units.length)} unit(s) and ${String(count)} print(s) for ${head}.`,
+        `published ${String(lines.length)} unit(s) and ${String(count)} print(s) for ${head}.`,
       )
       return 0
     })()
   }
 
   if (verb === "read") {
-    for (const unit of provenIn(readFrom(root, head, undefined), label, part))
-      process.stdout.write(`${unit}\n`)
+    const text = readFrom(root, head, undefined)
+    for (const label of labels)
+      for (const unit of provenIn(text, label, part)) process.stdout.write(`${unit}\n`)
     return Promise.resolve(0)
   }
 
-  if (verb === "fetch") {
-    return (async () => {
-      const hostDir = mkdtempSync(join(tmpdir(), "orkatest-host-prints-"))
-      try {
-        const tree = from ?? head
-        const units = provenIn(
-          readFrom(root, head, tree === head ? hostDir : undefined),
-          label,
-          part,
-        )
-        if (tree !== head) readFrom(root, tree, hostDir)
-        const adopted = await store.adopt(prints, hostDir)
-        const onTree = workingTree(root, parsed.ignoreGenerated)
+  // Only `fetch` is left.
+  return (async () => {
+    const hostDir = mkdtempSync(join(tmpdir(), "orkatest-host-prints-"))
+    try {
+      const tree = from ?? head
+      const text = readFrom(root, head, tree === head ? hostDir : undefined)
+      if (tree !== head) readFrom(root, tree, hostDir)
+      const onTree = workingTree(root, parsed.ignoreGenerated)
+      let units = 0
+      let adopted = 0
+      for (const label of labels) {
+        const proven = provenIn(text, label, part)
+        units += proven.length
+        // oxlint-disable-next-line no-await-in-loop -- one label at a time, a few at most
+        adopted += (await store.adopt(printsOf(label), hostDir)).length
+        // oxlint-disable-next-line no-await-in-loop -- as above
         await store.prove(
           unitKey({ tree: onTree, label, machine: store.machine, across: parsed.across }),
-          units,
+          proven,
         )
-        console.error(
-          `fetched ${String(units.length)} unit(s) proven on ${head} and the prints of ${String(adopted.length)} unit(s).`,
-        )
-        return 0
-      } finally {
-        rmSync(hostDir, { recursive: true, force: true })
       }
-    })()
-  }
-
-  throw new Refused(
-    "proofs publish | read | fetch [--label <name>] [--seal <tool>]… [--prints-from <tree>]",
-  )
+      console.error(
+        `fetched ${String(units)} unit(s) proven on ${head} and the prints of ${String(adopted)} unit(s).`,
+      )
+      return 0
+    } finally {
+      rmSync(hostDir, { recursive: true, force: true })
+    }
+  })()
 }

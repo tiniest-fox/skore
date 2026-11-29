@@ -73,9 +73,34 @@ const run = (stage: Stage, context: Parameters<RunnerPlugin["run"]>[1]): Promise
     })
   })
 
+/** Options that change how a run reports or splits its files, never a file's result. */
+const NOT_IDENTITY =
+  /^--(?:reporter|outputFile|shard|silent|color|no-color|hideSkippedTests)(?:[.=]|$)/
+
+/** Of those, the ones whose value is the next word when written without `=`. */
+const VALUED = /^--(?:reporter|outputFile|shard)$/
+
+/**
+ * The stage's vitest command less its reporters and its shard, so a run that only reports
+ * differently or runs another shard keeps its records with the rest. Everything else stays
+ * — a config, a project, an environment, a test-name filter, a file filter — so a file is
+ * proven only by a run that ran it the same way.
+ */
+export const identityOf = (text: string): string => {
+  const words = text.split(/\s+/).filter((w) => w !== "")
+  const kept: string[] = []
+  for (let at = 0; at < words.length; at += 1) {
+    const word = words[at] ?? ""
+    if (!NOT_IDENTITY.test(word)) kept.push(word)
+    else if (VALUED.test(word)) at += 1
+  }
+  return kept.join(" ")
+}
+
 export const vitestPlugin: RunnerPlugin = {
   name: "vitest",
   profile,
   claims: (stage) => isVitest(stage.text),
+  identity: (stage) => identityOf(stage.text),
   run,
 }

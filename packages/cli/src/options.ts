@@ -11,8 +11,9 @@ export const USAGE = `usage: orkatest [options] <command>…
        orkatest proofs publish|read|run …
 
 options:
-  --label <name>         what units and prints are kept under (default: the plugin's name)
+  --label <name>         what units and prints are kept under (default: the stage's own)
   --seal <tool>          a tool a test may run in a directory it made and still be printed; repeatable
+  --explain              after the run, say why each test file that ran had to
   --no-prints            record nothing, and skip on no print
   --no-units             keep no unit proofs
   --no-pass-cache        run every unclaimed stage, even on a tree it passed on
@@ -43,9 +44,11 @@ export interface Parsed {
   readonly parallel: boolean
   readonly keepGoing: boolean
   readonly store: string | undefined
+  readonly explain: boolean
 }
 
 const SWITCHES = new Set([
+  "--explain",
   "--no-prints",
   "--no-units",
   "--no-pass-cache",
@@ -108,6 +111,7 @@ export const parse = (args: readonly string[]): Parsed => {
     parallel: switches.has("--parallel"),
     keepGoing: switches.has("--keep-going"),
     store: one("--store"),
+    explain: switches.has("--explain"),
   }
 }
 

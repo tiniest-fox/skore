@@ -40,6 +40,17 @@ into the project, starts a tool that is not sealed (`--seal`), or opens a networ
 connection. The hook does not record environment variables, the clock or randomness, so a
 test whose result depends on one of them can be skipped wrongly.
 
+To see why a test file ran, and why it keeps no print, add `--explain`:
+
+```
+Why each test file ran:
+  b.test.js — its print no longer held: b.js changed; a print is kept
+  d.test.js — it had no print; no print kept: called `writeFileSync` on /repo/out.txt
+```
+
+The pass line says how many skipped files only a print vouched for:
+`✓ pnpm test — test files: 1 ran, 2 already proven (2 by print)`.
+
 Some inputs can only be assumed, such as "the installed packages are what the lockfile
 says". A print names each assumption it relies on, and a machine where `CI` is set uses no
 print that names one.
@@ -47,7 +58,8 @@ print that names one.
 ## Options
 
 ```
---label <name>         what units and prints are kept under (default: the plugin's name)
+--label <name>         what units and prints are kept under (default: the stage's own label)
+--explain              after the run, say why each test file that ran had to
 --seal <tool>          a tool a test may run in a directory it made and still be printed
 --no-prints            record nothing, and skip on no print
 --no-units             keep no unit proofs
@@ -61,6 +73,11 @@ print that names one.
 --store <dir>          where records are kept (default: <git common dir>/orkatest)
 ```
 
+Each claimed stage keeps its records under a **label**. By default the label is the plugin,
+the directory the stage runs in, and the stage's command less its reporters and shard. So a
+file proven by `vitest run --project unit` is not skipped by `vitest run -c other.config.ts`.
+Give two commands the same `--label` to let them share records on purpose.
+
 The default store is inside the repository's git directory, so every worktree of the
 repository shares it and nothing needs to be ignored.
 
@@ -70,12 +87,13 @@ Records stay on the machine that made them. To let CI skip what a laptop proved,
 them with the commit and fetch them on CI before the run:
 
 ```bash
-orkatest proofs publish                         # after the commit, nothing uncommitted
-orkatest proofs fetch --prints-from <head tree> # on CI
+orkatest proofs publish 'pnpm test'                         # after the commit
+orkatest proofs fetch --prints-from <head tree> 'pnpm test' # on CI
 orkatest 'pnpm test'
 ```
 
-`publish` pushes to `origin` under `refs/passes/<HEAD^{tree}>`. A record is used only on a
+Each `proofs` command takes the run's command, so it finds the records under the same
+labels. `publish` refuses while anything is uncommitted, and pushes to `origin` under `refs/passes/<HEAD^{tree}>`. A record is used only on a
 machine with the same OS and architecture, so records from a macOS laptop skip nothing on a
 Linux runner.
 
@@ -99,7 +117,7 @@ There are two kinds of plugin:
 
 orkatest reads Orkestra's `ORKESTRA_PASSED_TREE`, `ORKESTRA_BASE_COMMIT`,
 `ORKESTRA_UNITS_PROVEN` and `ORKESTRA_UNITS_OUT` when they are set, so a check script can
-call it in place of Orkestra's stage runner. `notes/TODO/2026-11-29-oxlint-oxfmt.md` lists
+call it in place of Orkestra's stage runner. `notes/TODO/2026-11-29-orkatest-followups.md` lists
 the steps to switch Orkestra over.
 
 ## Development

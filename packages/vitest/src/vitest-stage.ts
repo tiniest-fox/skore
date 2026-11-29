@@ -77,11 +77,17 @@ const variable = (name: string): string | undefined => {
 }
 
 /** The files already proven, from the root. */
-const provenFiles = (): ReadonlySet<string> => {
-  const file = variable("ORKATEST_UNITS_PROVEN")
+/** The lines of the file the variable `name` names, or none. */
+const linesOf = (name: string): ReadonlySet<string> => {
+  const file = variable(name)
   if (file === undefined || !existsSync(file)) return new Set()
   return new Set(readFileSync(file, "utf8").split("\n"))
 }
+
+/** Of the files already proven, the ones only a print vouches for, from the root. */
+const printedFiles = (): ReadonlySet<string> => linesOf("ORKATEST_UNITS_PRINTED")
+
+const provenFiles = (): ReadonlySet<string> => linesOf("ORKATEST_UNITS_PROVEN")
 
 /** How a test stage chooses its files under `--related`: the tables, and what changed. */
 interface Related {
@@ -248,8 +254,14 @@ const holdOutput = (): { release: () => string } => {
 }
 
 /** How a test stage ended once vitest has decided, from what it ran and what was proven. */
-const verdict = (stage: TestStage, run: StageRun, proven: number, passed: boolean): Outcome => {
-  const counts = `test files: ${run.ran} ran, ${proven} already proven`
+const verdict = (
+  stage: TestStage,
+  run: StageRun,
+  skipped: { readonly proven: number; readonly byPrint: number },
+  passed: boolean,
+): Outcome => {
+  const byPrint = skipped.byPrint === 0 ? "" : ` (${skipped.byPrint} by print)`
+  const counts = `test files: ${run.ran} ran, ${skipped.proven} already proven${byPrint}`
   if (passed) return { passed, text: `✓ ${stage.command} — ${counts}\n` }
   const report = failureReport(ROOT, run.failures)
   // Where vitest failed with nothing to name — no test file found, say — what it said
@@ -394,6 +406,7 @@ const runVitest = async (
     ],
   })
   let skipped = 0
+  let byPrint = 0
   try {
     if (recording !== undefined) listRecording(vitest.projects, recording)
     const all = await vitest.getRelevantTestSpecifications(filter)
@@ -405,6 +418,8 @@ const runVitest = async (
     say(`→ ${stage.command}\n`)
     const left = chosen.filter((spec) => !proven.has(fromRoot(spec)))
     skipped = chosen.length - left.length
+    const printed = printedFiles()
+    byPrint = chosen.filter((spec) => printed.has(fromRoot(spec))).length
     if (skipped === 0 && changes === undefined) {
       await vitest.start(filter).catch((error: unknown) => {
         // What `vitest run` does with an empty selection: `passWithNoTests` has already
@@ -423,7 +438,7 @@ const runVitest = async (
     await vitest.close()
     process.chdir(ROOT)
   }
-  return verdict(stage, failures.run(), skipped, process.exitCode === 0)
+  return verdict(stage, failures.run(), { proven: skipped, byPrint }, process.exitCode === 0)
 }
 
 /**

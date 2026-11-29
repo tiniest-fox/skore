@@ -71,5 +71,11 @@ export interface RunnerPlugin {
   /** What the recording hook needs to know about this plugin's runner. */
   readonly profile: HookProfile
   readonly claims: (stage: Stage) => boolean
+  /**
+   * What decides which test files a stage runs and how, as text: the default label its
+   * units and prints are kept under. Two stages with one identity share their records, so
+   * it leaves out only what cannot change a file's result — a reporter, a shard.
+   */
+  readonly identity: (stage: Stage) => string
   readonly run: (stage: Stage, context: RunContext) => Promise<Outcome>
 }

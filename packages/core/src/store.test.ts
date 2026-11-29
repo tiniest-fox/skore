@@ -165,13 +165,48 @@ const age = (dir: string, unit: string, ns: readonly number[]) => {
 }
 
 /** One print of `unit` per `ns`, in order: each run rewrites `lib.js`. */
-const printEach = (dir: string, unit: string, ns: readonly number[], code = false) =>
-  ns.reduce<Promise<void>>(
-    (before, n) => before.then(() => printOn(dir, unit, n, code)),
-    Promise.resolve(),
-  )
+const printEach = async (dir: string, unit: string, ns: readonly number[], code = false) => {
+  // oxlint-disable-next-line no-await-in-loop -- each run rewrites `lib.js`, so they take turns
+  for (const n of ns) await printOn(dir, unit, n, code)
+}
 
 describe("the store's prints", () => {
+  it("says why a unit got no print, and which input stopped its print holding", async () => {
+    const dir = project()
+    expect(await printOn(dir, "a.test.ts", 1)).toEqual(new Map())
+    const recording = mkdtempSync(join(scratch, "recording-"))
+    writeFileSync(
+      join(recording, "runner.json"),
+      JSON.stringify({ kind: "runner", pid: 1, facts: [] }),
+    )
+    writeFileSync(
+      join(recording, "unit.json"),
+      JSON.stringify({
+        kind: "unit",
+        test: join(dir, "b.test.ts"),
+        runner: 1,
+        unsure: "called `writeFileSync` on /repo/ran",
+        scripts: [],
+        facts: [],
+      }),
+    )
+    expect(await storeIn(dir).print(KEY, dir, recording, ["b.test.ts", "c.test.ts"])).toEqual(
+      new Map([
+        ["b.test.ts", "called `writeFileSync` on /repo/ran"],
+        ["c.test.ts", "the hook left no recording of it"],
+      ]),
+    )
+    expect(await storeIn(dir).misses(KEY, dir)).toEqual(new Map())
+    writeFileSync(join(dir, "lib.js"), lib(2))
+    expect(await storeIn(dir).misses(KEY, dir)).toEqual(new Map([["a.test.ts", "lib.js changed"]]))
+    expect(
+      await storeIn(dir, { platform: process.platform, arch: process.arch, trusts: false }).misses(
+        KEY,
+        dir,
+      ),
+    ).toEqual(new Map([["a.test.ts", "lib.js changed"]]))
+  })
+
   it("skips a unit that passed on two contents on either, whichever ran last", async () => {
     const dir = project()
     await printOn(dir, "a.test.ts", 1)

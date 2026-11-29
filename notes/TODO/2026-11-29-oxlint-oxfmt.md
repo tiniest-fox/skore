@@ -1,4 +1,4 @@
-# oxlint, oxfmt, and what is left after the extraction
+# oxlint and oxfmt
 
 Written 2026-11-29, when orkatest was extracted from Orkestra. v1 caches oxlint and oxfmt
 only as whole commands: a stage no runner plugin claims is skipped on a tree it already
@@ -38,38 +38,4 @@ Options, from safest to most useful:
    Sound and useful, but oxlint's type-aware mode runs in a Go binary (`tsgolint`), where
    a Node hook sees nothing.
 
-## Switching Orkestra over (not done here)
-
-1. Have Orkestra set `ORKESTRA_STAGES` to the orkatest CLI, so a check script still runs
-   `node "$ORKESTRA_STAGES" 'pnpm test'`. Pass `--store .orkestra/.database/orkatest` so
-   every trak's worktree shares one store, as Orkestra's passes do today.
-2. orkatest already reads `ORKESTRA_PASSED_TREE`, `ORKESTRA_BASE_COMMIT`,
-   `ORKESTRA_UNITS_PROVEN` and `ORKESTRA_UNITS_OUT`, so the engine's own unit proofs keep
-   working while both exist.
-3. Map the check header: `units:` becomes `--label`, `fingerprint: [git]` becomes
-   `--seal git`, `cache_across:` becomes `--across`, `ignores_linguist_generated:` becomes
-   `--ignore-generated`.
-4. Delete from Orkestra: `src/recording-hook.ts`, `src/recording-vitest.ts`,
-   `src/recording/`, `src/check-stages.ts`, the print half of
-   `src/workflow/adapters/passes-file.ts`, the recording env in
-   `src/workflow/adapters/checks-shell.ts`, and `src/app/proofs.ts`.
-5. Sandboxed traks: Orkestra reads print inputs inside a trak's sandbox through
-   `Sandboxes.stats`. orkatest matches prints in its own process, which runs inside the
-   checkout, so this path is not needed if the store is reachable from the sandbox.
-
-## Other things left out of v1
-
-- **A publishable build.** The packages run from source with Node's type stripping, which
-  Node refuses for files under `node_modules`. Publishing needs an esbuild bundle of the
-  CLI, the hook (`recording-hook.mjs`), `vitest-stage.mjs` and `setup.mjs`, and `paths.ts`
-  and `plugin.ts` resolving the bundled names.
-- **`ork proofs run --skipped <dir>`** has no equivalent. `orkatest proofs fetch` imports
-  the records into the local store, and the ordinary run skips on them, but nothing writes
-  the list of what was skipped.
-- **Tests of the `--select` tables** (`reads:`, `run:<entry>`, `held_back:`). The code is
-  ported from Orkestra, but its tests (`test/check-stages-related.test.ts`,
-  `test/check-stages-reads.test.ts`) were not.
-- **The capped-heap test of the store** (`test/contract/passes-heap.test.ts`).
-- **A way to see why a test file kept no print.** `printOf` returns a reason (`Unsure`) and
-  the store drops it. An `--explain` flag that prints each reason would help a person see
-  why a file always reruns.
+The other follow-ups from the extraction are in `2026-11-29-orkatest-followups.md`.

@@ -8,6 +8,7 @@
 // |---|---|
 // | `ORKATEST_UNITS_PROVEN` | reads it: the units already proven, one per line. Skip them |
 // | `ORKATEST_UNITS_OUT` | appends to it: each unit as it passes, one per line, the whole line and its newline in one write |
+// | `ORKATEST_UNITS_PRINTED` | may read it: the units of `ORKATEST_UNITS_PROVEN` only a print vouches for, to say how many |
 // | `ORKATEST_RECORDING_*`, `NODE_OPTIONS` | the hook, loaded into every Node process the stage starts |
 //
 // `finish` keeps what the stages proved however they ended: a run that fails or is killed
@@ -42,6 +43,8 @@ export interface SessionOptions {
   /** The tools a test may run, in a directory it made, and still be printed. */
   readonly sealed: readonly string[]
   readonly profiles: readonly HookProfile[]
+  /** Whether to work out why each unit that runs had to, for `Finished`. */
+  readonly explain?: boolean
   /** The environment the run started in. */
   readonly env?: Readonly<Record<string, string | undefined>>
 }
@@ -54,7 +57,16 @@ export interface Session {
   /** The variables every stage of the session runs with, laid over the run's environment. */
   readonly env: Readonly<Record<string, string>>
   /** Keep what the stages proved: unit proofs, and a print of each unit recorded surely. */
-  readonly finish: () => Promise<readonly string[]>
+  readonly finish: () => Promise<Finished>
+}
+
+/** What a session's stages proved, and under `explain`, why each unit that ran had to. */
+export interface Finished {
+  readonly proved: readonly string[]
+  /** Why each unit with prints held none as the run started: the input that changed. */
+  readonly missed: ReadonlyMap<string, string>
+  /** Why each unit proved got no print: what the hook could not account for. */
+  readonly unprinted: ReadonlyMap<string, string>
 }
 
 const variable = (
@@ -97,14 +109,20 @@ export const startSession = async (store: Store, options: SessionOptions): Promi
   const holding = prints === undefined ? [] : await store.printed(prints, options.root)
   const outer = linesIn(variable(env, "ORKESTRA_UNITS_PROVEN"))
   const proven = new Set([...onTree, ...outer, ...holding])
-  const printed = holding.filter((u) => !onTree.includes(u) && !outer.includes(u)).length
+  const byPrint = holding.filter((u) => !onTree.includes(u) && !outer.includes(u))
+  const missed =
+    options.explain === true && prints !== undefined
+      ? await store.misses(prints, options.root)
+      : new Map<string, string>()
 
   const dir = mkdtempSync(join(tmpdir(), "orkatest-session-"))
   const provenFile = join(dir, "proven")
   const out = join(dir, "out")
+  const printedFile = join(dir, "printed")
   const recording = join(dir, "recording")
   writeFileSync(provenFile, [...proven].map((u) => `${u}\n`).join(""))
   writeFileSync(out, "")
+  writeFileSync(printedFile, byPrint.map((u) => `${u}\n`).join(""))
   const before = variable(env, "NODE_OPTIONS")
   const hook = `--import=${pathToFileURL(HOOK).href}`
   const recordingEnv: Record<string, string> =
@@ -118,14 +136,17 @@ export const startSession = async (store: Store, options: SessionOptions): Promi
           NODE_OPTIONS: before === undefined ? hook : `${before} ${hook}`,
         }
 
-  const finish = async (): Promise<readonly string[]> => {
+  const finish = async (): Promise<Finished> => {
     try {
       const proved = completeLines(readFileSync(out, "utf8"))
       if (units !== undefined) await store.prove(units, proved)
-      if (prints !== undefined) await store.print(prints, options.root, recording, proved)
+      const unprinted =
+        prints === undefined
+          ? new Map<string, string>()
+          : await store.print(prints, options.root, recording, proved)
       const outerOut = variable(env, "ORKESTRA_UNITS_OUT")
       if (outerOut !== undefined) for (const unit of proved) appendFileSync(outerOut, `${unit}\n`)
-      return proved
+      return { proved, missed, unprinted }
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
@@ -133,8 +154,13 @@ export const startSession = async (store: Store, options: SessionOptions): Promi
 
   return {
     proven,
-    printed,
-    env: { ORKATEST_UNITS_PROVEN: provenFile, ORKATEST_UNITS_OUT: out, ...recordingEnv },
+    printed: byPrint.length,
+    env: {
+      ORKATEST_UNITS_PROVEN: provenFile,
+      ORKATEST_UNITS_OUT: out,
+      ORKATEST_UNITS_PRINTED: printedFile,
+      ...recordingEnv,
+    },
     finish,
   }
 }

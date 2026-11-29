@@ -62,13 +62,21 @@ export interface Store {
   readonly prove: (key: string, units: readonly string[]) => Promise<void>
   /** The units whose prints under a print key still hold in the checkout at `cwd`. */
   readonly printed: (key: string, cwd: string) => Promise<readonly string[]>
-  /** Keep a print for each of `units` the recording under `recording` covers once and surely. */
+  /**
+   * Why each unit under a print key that has prints holds none in the checkout at `cwd`:
+   * the first input of its most recently used print that no longer agrees.
+   */
+  readonly misses: (key: string, cwd: string) => Promise<ReadonlyMap<string, string>>
+  /**
+   * Keep a print for each of `units` the recording under `recording` covers once and surely.
+   * Answers why each unit left without one was.
+   */
   readonly print: (
     key: string,
     cwd: string,
     recording: string,
     units: readonly string[],
-  ) => Promise<void>
+  ) => Promise<ReadonlyMap<string, string>>
   /** Every file of the prints under `key` — of `units` alone, where given — and the texts they name. */
   readonly packed: (key: string, units?: readonly string[]) => Promise<readonly PackedFile[]>
   /** Copy the prints under `key` in the prints directory `from` over this store's own. */
@@ -145,25 +153,64 @@ interface Reading {
   readonly text: (path: string) => string | undefined
 }
 
+/** Whether one input of a print agrees with the checkout at `cwd`. */
+const inputHolds = (
+  input: Print["inputs"][number],
+  cwd: string,
+  texts: string,
+  reading: Reading,
+): boolean => {
+  const path = pathIn(cwd, input.path)
+  if (input._tag === "Exact") return reading.fact(path, input.facet) === input.value
+  if (reading.fact(path, "content") === input.sha) return true
+  const old = textAt(join(texts, input.sha))
+  const now = reading.text(path)
+  if (old === undefined || now === undefined) return false
+  if (input._tag === "Code") return confined(old, now, input.allowed, compiles)
+  return barrelGrows(old, now, {
+    path: input.path,
+    loaded: new Set(input.loaded),
+    manifest: (at) => reading.text(pathIn(cwd, at)),
+  })
+}
+
 /**
  * Whether every input of `print` agrees with the checkout at `cwd`. `reading` is shared
  * across one lookup's prints, which mostly hold the same files.
  */
 const holds = (print: Print, cwd: string, texts: string, reading: Reading): boolean =>
-  print.inputs.every((input) => {
-    const path = pathIn(cwd, input.path)
-    if (input._tag === "Exact") return reading.fact(path, input.facet) === input.value
-    if (reading.fact(path, "content") === input.sha) return true
-    const old = textAt(join(texts, input.sha))
-    const now = reading.text(path)
-    if (old === undefined || now === undefined) return false
-    if (input._tag === "Code") return confined(old, now, input.allowed, compiles)
-    return barrelGrows(old, now, {
-      path: input.path,
-      loaded: new Set(input.loaded),
-      manifest: (at) => reading.text(pathIn(cwd, at)),
-    })
-  })
+  print.inputs.every((input) => inputHolds(input, cwd, texts, reading))
+
+/** What a person is told of an input that no longer agrees with the checkout. */
+const missOf = (input: Print["inputs"][number], cwd: string, reading: Reading): string => {
+  const path = pathIn(cwd, input.path)
+  if (reading.fact(path, input._tag === "Exact" ? input.facet : "content") === "absent")
+    return `${input.path} is gone`
+  if (input._tag === "Code") return `${input.path} changed outside a function the test never called`
+  if (input._tag === "Barrel") return `${input.path} changed beyond the names it exports`
+  if (input.facet === "listing") return `the entries of ${input.path} changed`
+  if (input.facet === "kind") return `${input.path} is no longer a ${input.value}`
+  return `${input.path} changed`
+}
+
+/**
+ * Why `print` does not hold in the checkout at `cwd` on a machine accepting `accepts`, or
+ * `undefined` where it does: the first input that no longer agrees, or the assumption the
+ * machine does not accept.
+ */
+const whyNot = (
+  print: Print,
+  cwd: string,
+  texts: string,
+  reading: Reading,
+  accepts: readonly Assumption[],
+): string | undefined => {
+  const refused = (print.assumes ?? []).find((a) => !accepts.includes(a))
+  if (refused !== undefined)
+    return `it leans on the ${refused} assumption, which a machine with CI set does not accept`
+  const missed = print.inputs.find((input) => !inputHolds(input, cwd, texts, reading))
+  return missed === undefined ? undefined : missOf(missed, cwd, reading)
+}
 
 /** This machine's disk, each fact computed once. */
 const readingHere = (): Reading => {
@@ -197,6 +244,8 @@ interface Recorded {
   readonly runners: ReadonlyMap<number, RunnerRecording>
   /** The file of each wanted unit's recording, by the unit, for a unit recorded exactly once. */
   readonly files: ReadonlyMap<string, string>
+  /** Why each wanted unit left out of `files` is: recorded never, or more than once. */
+  readonly missing: ReadonlyMap<string, string>
 }
 
 /** What `recordedIn` needs of a recording file: a unit's test, or a runner's whole recording. */
@@ -244,7 +293,13 @@ const recordedIn = async (
   const once = [...files].flatMap(([unit, file]): [string, string][] =>
     file === undefined ? [] : [[unit, file]],
   )
-  return { dir, runners, files: new Map(once) }
+  const missing = new Map<string, string>()
+  for (const unit of units) {
+    if (!files.has(unit)) missing.set(unit, "the hook left no recording of it")
+    else if (files.get(unit) === undefined)
+      missing.set(unit, "more than one process recorded it as its test file")
+  }
+  return { dir, runners, files: new Map(once), missing }
 }
 
 /** A print made, and the source texts its `Code` inputs name. */
@@ -258,6 +313,7 @@ const eachPrintOf = async (
   cwd: string,
   recorded: Recorded,
   each: (made: Made, recording: UnitRecording) => Promise<void>,
+  unsure: (unit: string, reason: string) => void = () => undefined,
 ): Promise<void> => {
   const sources = {
     within: withinOf(cwd),
@@ -268,10 +324,14 @@ const eachPrintOf = async (
   for (const [unit, file] of recorded.files) {
     // oxlint-disable-next-line no-await-in-loop -- one recording at a time is the bound on the heap
     const recording = parsed(await readFile(file, "utf8"), decodeRecording)
-    if (recording?.kind !== "unit") continue
+    if (recording?.kind !== "unit") {
+      unsure(unit, "its recording did not decode")
+      continue
+    }
     const printed = printOf(unit, recording, recorded.runners.get(recording.runner), sources)
     // oxlint-disable-next-line no-await-in-loop -- as above: what `each` writes, it writes before the next is read
     if (printed._tag === "Printed") await each(printed, recording)
+    else unsure(unit, printed.reason)
   }
 }
 
@@ -378,29 +438,36 @@ const keepPrints = async (
   key: string,
   cwd: string,
   recorded: Recorded,
-): Promise<void> => {
+): Promise<ReadonlyMap<string, string>> => {
+  const unprinted = new Map(recorded.missing)
   const at = join(places.prints, key)
   await mkdir(at, { recursive: true })
   await mkdir(places.texts, { recursive: true })
   const kept = new Set<string>()
-  await eachPrintOf(cwd, recorded, async ({ print, texts }) => {
-    await Promise.all([
-      ...[...texts].map(([s, t]) => writeFile(join(places.texts, s), t)),
-      writeFile(join(at, printName(print)), JSON.stringify(print)),
-    ])
-    kept.add(print.unit)
-  })
+  await eachPrintOf(
+    cwd,
+    recorded,
+    async ({ print, texts }) => {
+      await Promise.all([
+        ...[...texts].map(([s, t]) => writeFile(join(places.texts, s), t)),
+        writeFile(join(at, printName(print)), JSON.stringify(print)),
+      ])
+      kept.add(print.unit)
+    },
+    (unit, reason) => unprinted.set(unit, reason),
+  )
   const names = await readdir(at)
   const dropped = (await Promise.all([...kept].map((u) => leastUsed(at, names, u)))).flat()
   const orphans = await textsNamedBy(dropped.map((name) => join(at, name)))
   await Promise.all(dropped.map((name) => rm(join(at, name), { force: true })))
-  if (orphans.size === 0) return
+  if (orphans.size === 0) return unprinted
   const named = await namedTexts(places.prints)
   await Promise.all(
     [...orphans]
       .filter((s) => !named.has(s))
       .map((s) => rm(join(places.texts, s), { force: true })),
   )
+  return unprinted
 }
 
 /** Whether a machine accepting `accepts` may skip on `print`: it leans on nothing else. */
@@ -526,9 +593,34 @@ export const openStore = (dir: string, machine: Machine = THIS_MACHINE): Store =
       )
       return used(held)
     },
+    misses: async (key, cwd) => {
+      const at = join(places.prints, key)
+      const names = (await readdir(at).catch(() => [])).filter((n) => n.endsWith(".json"))
+      // Most recently used first, so a unit's reason is from the print it last relied on.
+      const byUse = await Promise.all(
+        names.map(async (name) => ({
+          path: join(at, name),
+          at: (await statFile(join(at, name)).catch(() => undefined))?.mtimeMs ?? 0,
+        })),
+      )
+      const paths = byUse.toSorted((x, y) => y.at - x.at).map((p) => p.path)
+      const reading = readingHere()
+      const accepts = acceptedOn(machine.trusts)
+      const reasons = new Map<string, string>()
+      const held = new Set<string>()
+      await eachPrint(paths, (print) => {
+        if (held.has(print.unit)) return
+        const why = whyNot(print, cwd, places.texts, reading, accepts)
+        if (why === undefined) {
+          held.add(print.unit)
+          reasons.delete(print.unit)
+        } else if (!reasons.has(print.unit)) reasons.set(print.unit, why)
+      })
+      return reasons
+    },
     print: async (key, cwd, recording, proved) => {
       const recorded = await recordedIn(recording, cwd, proved)
-      await keepPrints(places, key, cwd, recorded)
+      return keepPrints(places, key, cwd, recorded)
     },
     packed: async (key, of) => (await packedIn(places.prints, key, of)).files,
     adopt: (key, from) => adoptInto(places.prints, from, key),

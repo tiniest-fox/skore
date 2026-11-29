@@ -34,7 +34,7 @@ test("c", () => expect(JSON.parse(readFileSync("data.json", "utf8")).c).toBe(3))
 
 /** The pass line's counts, or the whole output where there is none. */
 const counts = (out: string): string =>
-  /^✓ .* — test files: (\d+ ran, \d+ already proven)$/m.exec(out)?.[1] ?? out
+  /^✓ .* — test files: (\d+ ran, \d+ already proven(?: \(\d+ by print\))?)$/m.exec(out)?.[1] ?? out
 
 const edit = (dir: string, file: string, from: string, to: string): void => {
   const path = join(dir, file)
@@ -51,15 +51,15 @@ describe("orkatest, skipping test files", () => {
 
     // A file only `b.test.js` imports: the others skip on their prints.
     edit(dir, "b.js", "() => 2", "() => 1 + 1")
-    expect(counts(run().stdout)).toBe("1 ran, 2 already proven")
+    expect(counts(run().stdout)).toBe("1 ran, 2 already proven (2 by print)")
 
     // An edit inside a function no test called leaves every print holding.
     edit(dir, "a.js", "return 2", "return 3")
-    expect(counts(run().stdout)).toBe("0 ran, 3 already proven")
+    expect(counts(run().stdout)).toBe("0 ran, 3 already proven (3 by print)")
 
     // A file a test reads off disk is an input whole.
     edit(dir, "data.json", "3", "3 ")
-    expect(counts(run().stdout)).toBe("1 ran, 2 already proven")
+    expect(counts(run().stdout)).toBe("1 ran, 2 already proven (2 by print)")
   })
 
   it("uses no print that leans on an assumption where CI is set", () => {
@@ -74,7 +74,63 @@ describe("orkatest, skipping test files", () => {
     )
     expect(prints.every((p) => p.includes('"assumes":["lockfile"]'))).toBe(true)
     expect(counts(run({ CI: "true" }).stdout)).toBe("3 ran, 0 already proven")
-    expect(counts(run().stdout)).toBe("0 ran, 3 already proven")
+    expect(counts(run().stdout)).toBe("0 ran, 3 already proven (3 by print)")
+  })
+})
+
+describe("orkatest, keeping each configuration's records apart", () => {
+  it("proves a file only for the configuration it ran under, unless a label joins them", () => {
+    const dir = project(
+      { ...FILES, "other.config.js": `export default { test: { include: ["a.test.js"] } }\n` },
+      true,
+    )
+    const run = (...words: readonly string[]) =>
+      counts(orkatest(dir, ["--no-prints", "--", "vitest", "run", ...words]).stdout)
+    expect(run()).toBe("3 ran, 0 already proven")
+    expect(run("-c", "other.config.js")).toBe("1 ran, 0 already proven")
+    // A reporter changes how a run reports, never what a file does.
+    expect(run("--reporter", "dot")).toBe("0 ran, 3 already proven")
+    const labelled = (...words: readonly string[]) =>
+      counts(
+        orkatest(dir, ["--no-prints", "--label", "all", "--", "vitest", "run", ...words]).stdout,
+      )
+    expect(labelled()).toBe("3 ran, 0 already proven")
+    expect(labelled("-c", "other.config.js")).toBe("0 ran, 1 already proven")
+  })
+})
+
+describe("orkatest --explain", () => {
+  it("says why each test file ran, and why one keeps no print", () => {
+    const dir = project(
+      {
+        ...FILES,
+        "d.test.js": `import { writeFileSync } from "node:fs"
+import { test } from "vitest"
+test("d", () => writeFileSync("out.txt", "x"))
+`,
+      },
+      true,
+    )
+    const run = () => orkatest(dir, ["--no-units", "--explain", "--", "vitest", "run"]).stdout
+    expect(run()).toContain(
+      [
+        "Why each test file ran:",
+        "  a.test.js — it had no print; a print is kept",
+        "  b.test.js — it had no print; a print is kept",
+        "  c.test.js — it had no print; a print is kept",
+        `  d.test.js — it had no print; no print kept: called \`writeFileSync\` on ${join(dir, "out.txt")}`,
+        "",
+      ].join("\n"),
+    )
+    edit(dir, "b.js", "() => 2", "() => 1 + 1")
+    expect(run()).toContain(
+      [
+        "Why each test file ran:",
+        "  b.test.js — its print no longer held: b.js changed; a print is kept",
+        `  d.test.js — it had no print; no print kept: called \`writeFileSync\` on ${join(dir, "out.txt")}`,
+        "",
+      ].join("\n"),
+    )
   })
 })
 
@@ -161,7 +217,7 @@ describe("orkatest, a page test's print", () => {
     const run = () => counts(orkatest(dir, ["--no-units", "pnpm test"]).stdout)
     expect(run()).toBe("1 ran, 0 already proven")
     writeFileSync(join(dir, "README.md"), "# fixture\none unrelated line\n")
-    expect(run()).toBe("0 ran, 1 already proven")
+    expect(run()).toBe("0 ran, 1 already proven (1 by print)")
     // One edit at a time, each against the print the run before it left.
     const edited = Object.fromEntries(
       Object.entries(INPUTS).map(([name, input]) => {

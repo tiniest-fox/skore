@@ -8,16 +8,15 @@
 
 import { existsSync } from "node:fs"
 import { join } from "node:path"
-import type { Related, Resolver, RunnerPlugin } from "@orkatest/core/plugin"
+import type { Related } from "@orkatest/core/plugin"
 import { openStore } from "@orkatest/core/store"
 import { branchBase, holdsTree, topLevel, workingTree } from "@orkatest/core/tree"
 import { changesOf, NO_SELECTION, selectionOf } from "@orkatest/vitest/related"
-import { vitestPlugin } from "@orkatest/vitest/plugin"
 import { type Parsed, parse, storeDir, USAGE, VALUED } from "./options.ts"
+import { PLUGINS, RESOLVERS } from "./plugins.ts"
 import { proofs } from "./proofs.ts"
 import { Refused } from "./refused.ts"
 import { resolveAll } from "./resolve.ts"
-import { pnpmResolver } from "./resolvers/pnpm.ts"
 import { run } from "./run.ts"
 
 /**
@@ -30,9 +29,6 @@ process.emitWarning = (warning: string | Error, ...rest: unknown[]): void => {
   if (text.includes("stripTypeScriptTypes")) return
   Reflect.apply(emitWarning, process, [warning, ...rest])
 }
-
-const RESOLVERS: readonly Resolver[] = [pnpmResolver]
-const PLUGINS: readonly RunnerPlugin[] = [vitestPlugin]
 
 const variable = (name: string): string | undefined => {
   const value = process.env[name]
@@ -120,6 +116,7 @@ const main = async (args: readonly string[]): Promise<number> => {
     parallel: parsed.parallel,
     keepGoing: parsed.keepGoing,
     related,
+    explain: parsed.explain,
   })
   if (code === 0 && tree !== undefined) await store.passedOn(name, root, tree)
   return code

@@ -104,14 +104,6 @@ const ROOT =
 /** How a child is handed this hook, as `NODE_OPTIONS` names it. */
 const IMPORT = `--import=${import.meta.url}`
 
-/**
- * The file this hook was made from, where Node runs a copy of it: what a print names,
- * since a copy may be gone once the run has ended.
- */
-const SOURCE = process.env["ORKATEST_RECORDING_SOURCE"]
-
-const SELF = fileURLToPath(import.meta.url)
-
 /** Where `recorder.ts` finds this process's recorder. */
 const API = Symbol.for("orkatest.recording")
 
@@ -766,7 +758,6 @@ const handOn = (args: unknown[], at: number, node: boolean): string | undefined 
   base["ORKATEST_RECORDING_SPAWN"] = id
   base["ORKATEST_RECORDING_TEMPS"] = JSON.stringify(recorder.temps)
   base["ORKATEST_RECORDING_ROOT"] = ROOT
-  if (SOURCE !== undefined) base["ORKATEST_RECORDING_SOURCE"] = SOURCE
   // A run a test starts names its own sealed tools; a child the test runs has this one's.
   base["ORKATEST_RECORDING_SEALED"] ??= [...SEALED].join(",")
   base["ORKATEST_RECORDING_VOUCHED"] ??= [...VOUCHED].join(",")
@@ -1167,7 +1158,7 @@ const scriptPath = (url: string): string | undefined => {
   const query = named?.indexOf("?") ?? -1
   const path =
     named !== undefined && query > 0 && !existsSync(named) ? named.slice(0, query) : named
-  return path === SELF && SOURCE !== undefined ? SOURCE : path
+  return path
 }
 
 let test: string | undefined
@@ -1337,11 +1328,16 @@ const finish = (): void => {
 const compiled = (path: string): boolean => PROFILES.some((p) => p.compiled?.test(path) === true)
 
 /**
- * The list of the files already proven, which the stage runner reads to leave them out. No
- * test reads it, and it is gone once the run ends, so as a fact it would fail every print
- * the run left.
+ * The session's lists — the files already proven, which the stage runner reads to leave
+ * them out, and those only a print vouches for, which it reads to count them. No test reads
+ * them, and they are gone once the run ends, so as facts they would fail every print the
+ * run left.
  */
-const PROVEN = process.env["ORKATEST_UNITS_PROVEN"]
+const SESSION_FILES = new Set(
+  [process.env["ORKATEST_UNITS_PROVEN"], process.env["ORKATEST_UNITS_PRINTED"]].filter(
+    (f) => f !== undefined,
+  ),
+)
 
 /** The modules the runner loaded, and the text of the ones outside any dependency. */
 const loaded = new Map<string, string | undefined>()
@@ -1420,7 +1416,7 @@ const recordRunner = (): void => {
     for (const name of ["readFile", "readFileSync"])
       wrap(owner, name, (args) => {
         const path = pathOf(args[0])
-        if (typeof path !== "string" || compiled(path) || path === PROVEN) return
+        if (typeof path !== "string" || compiled(path) || SESSION_FILES.has(path)) return
         if (!path.includes(`${sep}node_modules${sep}`)) note(path, "content")
       })
   syncBuiltinESMExports()

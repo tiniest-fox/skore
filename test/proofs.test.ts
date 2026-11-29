@@ -28,7 +28,7 @@ const git = (cwd: string, ...args: readonly string[]): string => {
 }
 
 const counts = (out: string): string =>
-  /^✓ .* — test files: (\d+ ran, \d+ already proven)$/m.exec(out)?.[1] ?? out
+  /^✓ .* — test files: (\d+ ran, \d+ already proven)/m.exec(out)?.[1] ?? out
 
 describe("orkatest proofs", () => {
   it("publishes a checkout's records, and a clone that fetches them skips what they prove", () => {
@@ -39,17 +39,17 @@ describe("orkatest proofs", () => {
     git(host, "push", "-q", "origin", "HEAD:refs/heads/main")
     expect(counts(orkatest(host, ["pnpm test"]).stdout)).toBe("2 ran, 0 already proven")
 
-    const published = orkatest(host, ["proofs", "publish"])
+    const published = orkatest(host, ["proofs", "publish", "pnpm test"])
     expect({ status: published.status, stderr: published.stderr }).toEqual({
       status: 0,
       stderr: `published 2 unit(s) and 2 print(s) for ${git(host, "rev-parse", "HEAD^{tree}")}.\n`,
     })
-    expect(orkatest(host, ["proofs", "read"]).stdout).toBe("a.test.js\nb.test.js\n")
+    expect(orkatest(host, ["proofs", "read", "pnpm test"]).stdout).toBe("a.test.js\nb.test.js\n")
 
     const ci = realpathSync(mkdtempSync(join(tmpdir(), "orkatest-ci-")))
     git(ci, "clone", "-q", "-b", "main", origin, ".")
     linkModules(ci)
-    const fetched = orkatest(ci, ["proofs", "fetch"])
+    const fetched = orkatest(ci, ["proofs", "fetch", "pnpm test"])
     expect(fetched.stderr).toContain("fetched 2 unit(s)")
     expect(counts(orkatest(ci, ["pnpm test"]).stdout)).toBe("0 ran, 2 already proven")
   })
@@ -57,7 +57,7 @@ describe("orkatest proofs", () => {
   it("refuses to publish with anything uncommitted", () => {
     const host = project({ ...FILES, "extra.js": "\n" }, true)
     spawnSync("sh", ["-c", "echo edit >> a.js"], { cwd: host })
-    const ran = orkatest(host, ["proofs", "publish"])
+    const ran = orkatest(host, ["proofs", "publish", "pnpm test"])
     expect(ran.status).toBe(2)
     expect(ran.stderr).toContain("commit first")
   })

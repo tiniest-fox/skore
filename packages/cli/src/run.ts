@@ -16,8 +16,9 @@ import { relative } from "node:path"
 import { passKey } from "@orkatest/core/keys"
 import type { Across } from "@orkatest/core/machine"
 import type { Outcome, Related, RunnerPlugin, Stage } from "@orkatest/core/plugin"
-import { type Session, startSession } from "@orkatest/core/session"
+import { type Finished, type Session, startSession } from "@orkatest/core/session"
 import type { Store } from "@orkatest/core/store"
+import { labelOf } from "./label.ts"
 import { runStatic } from "./static.ts"
 
 export interface RunOptions {
@@ -36,6 +37,8 @@ export interface RunOptions {
   readonly parallel: boolean
   readonly keepGoing: boolean
   readonly related: Related | undefined
+  /** Whether to say, after the run, why each test file that ran had to. */
+  readonly explain: boolean
 }
 
 /** A stage with the plugin that claims it, if one does. */
@@ -88,11 +91,27 @@ const notRun = (stage: Stage): void => {
   say(`– ${stage.command}, not run: a stage before it failed\n`)
 }
 
+/**
+ * Why each test file that ran and passed had to run, and whether it now has a print: the
+ * input that stopped its print holding, or what the hook could not account for.
+ */
+export const explained = (finished: readonly Finished[]): string => {
+  const rows = finished.flatMap(({ proved, missed, unprinted }) =>
+    proved.map((unit) => {
+      const before = missed.get(unit)
+      const after = unprinted.get(unit)
+      const why = before === undefined ? "it had no print" : `its print no longer held: ${before}`
+      const now = after === undefined ? "a print is kept" : `no print kept: ${after}`
+      return `  ${unit} — ${why}; ${now}\n`
+    }),
+  )
+  return rows.length === 0 ? "" : `\nWhy each test file ran:\n${rows.toSorted().join("")}`
+}
+
 export const run = async (stages: readonly Stage[], options: RunOptions): Promise<number> => {
   const sessions = new Map<string, Session>()
-  const labelOf = (plugin: RunnerPlugin): string => options.label ?? plugin.name
-  const sessionFor = async (plugin: RunnerPlugin): Promise<Session> => {
-    const label = labelOf(plugin)
+  const sessionFor = async (plugin: RunnerPlugin, stage: Stage): Promise<Session> => {
+    const label = labelOf(options.root, plugin, stage, options.label)
     const held = sessions.get(label)
     if (held !== undefined) return held
     const made = await startSession(options.store, {
@@ -104,6 +123,7 @@ export const run = async (stages: readonly Stage[], options: RunOptions): Promis
       prints: options.prints,
       sealed: options.sealed,
       profiles: options.plugins.map((p) => p.profile),
+      explain: options.explain,
     })
     sessions.set(label, made)
     return made
@@ -128,7 +148,7 @@ export const run = async (stages: readonly Stage[], options: RunOptions): Promis
   }
 
   const runClaimed = async (stage: Stage, plugin: RunnerPlugin): Promise<Outcome> => {
-    const session = await sessionFor(plugin)
+    const session = await sessionFor(plugin, stage)
     return plugin.run(stage, { root: options.root, env: session.env, related: options.related })
   }
 
@@ -172,7 +192,8 @@ export const run = async (stages: readonly Stage[], options: RunOptions): Promis
       if (!(await runBatch(batch, tally))) return 1
     }
   } finally {
-    await Promise.all([...sessions.values()].map((s) => s.finish()))
+    const finished = await Promise.all([...sessions.values()].map((s) => s.finish()))
+    if (options.explain && options.prints) say(explained(finished))
   }
   if (tally.failed.length === 0) return 0
   say(`\nFailed: ${tally.failed.map((command) => `\`${command}\``).join(", ")}\n`)
