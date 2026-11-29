@@ -1,0 +1,180 @@
+// One run: the stages in order, each claimed stage through its runner plugin with the
+// session its label keeps, each other stage as written and skipped whole on a tree it
+// passed on.
+//
+// **The run stops at the first stage that fails.** `--parallel` starts consecutive
+// unclaimed stages together and reports them in chain order, so a failure reads the same
+// however they happened to finish: the first failing one in that order, and nothing after
+// it. `--keep-going` runs every claimed stage after a failure, no unclaimed one, and names
+// every failing stage at the end.
+//
+// **Everything printed is part of a failure a caller may store**, and compare with the
+// last. So nothing this adds differs between two runs of the same failure: no durations,
+// stages in chain order, failing files in path order.
+
+import { relative } from "node:path"
+import { passKey } from "@orkatest/core/keys"
+import type { Across } from "@orkatest/core/machine"
+import type { Outcome, Related, RunnerPlugin, Stage } from "@orkatest/core/plugin"
+import { type Session, startSession } from "@orkatest/core/session"
+import type { Store } from "@orkatest/core/store"
+import { runStatic } from "./static.ts"
+
+export interface RunOptions {
+  readonly root: string
+  readonly store: Store
+  /** The checkout's tree, taken before anything ran; `undefined` outside git. */
+  readonly tree: string | undefined
+  readonly plugins: readonly RunnerPlugin[]
+  /** What claimed stages are kept under; each plugin's name where not given. */
+  readonly label: string | undefined
+  readonly sealed: readonly string[]
+  readonly across: Across
+  readonly units: boolean
+  readonly prints: boolean
+  readonly passCache: boolean
+  readonly parallel: boolean
+  readonly keepGoing: boolean
+  readonly related: Related | undefined
+}
+
+/** A stage with the plugin that claims it, if one does. */
+interface Planned {
+  readonly stage: Stage
+  readonly plugin: RunnerPlugin | undefined
+}
+
+/** What one run of the stages has come to: the commands that failed so far. */
+interface Tally {
+  readonly failed: string[]
+}
+
+const say = (text: string): void => {
+  process.stdout.write(text)
+}
+
+/**
+ * The stages in the batches they start in: with `--parallel`, each run of consecutive
+ * unclaimed stages together; every claimed stage alone, since a suite already takes every core.
+ */
+const batchesOf = (planned: readonly Planned[], parallel: boolean): readonly Planned[][] => {
+  const batches: Planned[][] = []
+  for (const each of planned) {
+    const last = batches.at(-1)
+    const joins =
+      parallel &&
+      each.plugin === undefined &&
+      last !== undefined &&
+      last.every((p) => p.plugin === undefined)
+    if (joins) last.push(each)
+    else batches.push([each])
+  }
+  return batches
+}
+
+/** Prints how a stage ended. Whether the run carries on past it. */
+const reported = (stage: Stage, outcome: Outcome, keepGoing: boolean, tally: Tally): boolean => {
+  if (outcome.passed) {
+    say(outcome.text)
+    return true
+  }
+  tally.failed.push(stage.command)
+  const after = keepGoing ? "." : ", and nothing after it ran."
+  say(`\`${stage.command}\` failed${after}\n\n${outcome.text}`)
+  return keepGoing
+}
+
+const notRun = (stage: Stage): void => {
+  say(`– ${stage.command}, not run: a stage before it failed\n`)
+}
+
+export const run = async (stages: readonly Stage[], options: RunOptions): Promise<number> => {
+  const sessions = new Map<string, Session>()
+  const labelOf = (plugin: RunnerPlugin): string => options.label ?? plugin.name
+  const sessionFor = async (plugin: RunnerPlugin): Promise<Session> => {
+    const label = labelOf(plugin)
+    const held = sessions.get(label)
+    if (held !== undefined) return held
+    const made = await startSession(options.store, {
+      root: options.root,
+      label,
+      tree: options.tree,
+      across: options.across,
+      units: options.units,
+      prints: options.prints,
+      sealed: options.sealed,
+      profiles: options.plugins.map((p) => p.profile),
+    })
+    sessions.set(label, made)
+    return made
+  }
+
+  /** An unclaimed stage, or its pass on this tree. */
+  const runUnclaimed = async (stage: Stage): Promise<Outcome> => {
+    const key =
+      options.passCache && options.tree !== undefined
+        ? passKey({
+            tree: options.tree,
+            command: `${relative(options.root, stage.dir)}\n${stage.text}`,
+            machine: options.store.machine,
+            across: options.across,
+          })
+        : undefined
+    if (key !== undefined && (await options.store.passed(key)))
+      return { passed: true, text: `✓ ${stage.command} — passed on this tree before\n` }
+    const outcome = await runStatic(options.root, stage)
+    if (outcome.passed && key !== undefined) await options.store.recordPass(key)
+    return outcome
+  }
+
+  const runClaimed = async (stage: Stage, plugin: RunnerPlugin): Promise<Outcome> => {
+    const session = await sessionFor(plugin)
+    return plugin.run(stage, { root: options.root, env: session.env, related: options.related })
+  }
+
+  /**
+   * One batch of unclaimed stages, read in chain order. Past the first failure the rest are
+   * waited for, so none outlives the run, and none is reported.
+   */
+  const runUnclaimedBatch = async (batch: readonly Planned[], tally: Tally): Promise<boolean> => {
+    const running = batch.map(({ stage }) => ({ stage, outcome: runUnclaimed(stage) }))
+    let going = true
+    for (const { stage, outcome } of running) {
+      // oxlint-disable-next-line no-await-in-loop -- read in chain order, all already started
+      const ended = await outcome
+      if (tally.failed.length > 0) notRun(stage)
+      else going = reported(stage, ended, options.keepGoing, tally)
+      if (!going) break
+    }
+    await Promise.all(running.map(({ outcome }) => outcome))
+    return going
+  }
+
+  const runBatch = async (batch: readonly Planned[], tally: Tally): Promise<boolean> => {
+    const [first] = batch
+    if (first?.plugin !== undefined) {
+      const outcome = await runClaimed(first.stage, first.plugin)
+      return reported(first.stage, outcome, options.keepGoing, tally)
+    }
+    if (tally.failed.length === 0) return runUnclaimedBatch(batch, tally)
+    for (const { stage } of batch) notRun(stage)
+    return true
+  }
+
+  const planned = stages.map((stage) => ({
+    stage,
+    plugin: options.plugins.find((p) => p.claims(stage)),
+  }))
+  const tally: Tally = { failed: [] }
+  try {
+    for (const batch of batchesOf(planned, options.parallel)) {
+      // oxlint-disable-next-line no-await-in-loop -- batches run in order
+      if (!(await runBatch(batch, tally))) return 1
+    }
+  } finally {
+    await Promise.all([...sessions.values()].map((s) => s.finish()))
+  }
+  if (tally.failed.length === 0) return 0
+  say(`\nFailed: ${tally.failed.map((command) => `\`${command}\``).join(", ")}\n`)
+  return 1
+}

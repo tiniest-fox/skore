@@ -1,0 +1,176 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": [
+    "typescript",
+    "unicorn",
+    "oxc",
+    "import",
+    "promise",
+    "node",
+    "vitest"
+  ],
+  "categories": {
+    "correctness": "error",
+    "suspicious": "error",
+    "perf": "error"
+  },
+  "rules": {
+    "typescript/no-explicit-any": "error",
+    "typescript/no-non-null-assertion": "error",
+    "typescript/no-unnecessary-condition": "error",
+    "typescript/switch-exhaustiveness-check": "error",
+    "typescript/no-misused-promises": "error",
+    "typescript/no-import-type-side-effects": "error",
+    "eslint/no-console": "error",
+    "unicorn/no-null": "error",
+    "import/no-cycle": "error",
+    "import/no-self-import": "error",
+    "typescript/consistent-return": "off",
+    "typescript/prefer-readonly-parameter-types": "off",
+    "eslint/no-undefined": "off",
+    "oxc/no-rest-spread-properties": "off",
+    "unicorn/no-array-reduce": "off",
+    "unicorn/no-array-sort": "off",
+    "typescript/consistent-type-assertions": [
+      "error",
+      {
+        "assertionStyle": "never"
+      }
+    ],
+    "typescript/no-unsafe-assignment": "error",
+    "typescript/no-unsafe-call": "error",
+    "typescript/no-unsafe-member-access": "error",
+    "typescript/no-unsafe-return": "error",
+    "typescript/no-unsafe-argument": "error",
+    "typescript/no-unsafe-function-type": "error",
+    "typescript/ban-ts-comment": [
+      "error",
+      {
+        "ts-expect-error": "allow-with-description",
+        "ts-ignore": true,
+        "ts-nocheck": true,
+        "ts-check": false,
+        "minimumDescriptionLength": 10
+      }
+    ],
+    "eslint/no-underscore-dangle": [
+      "error",
+      {
+        "allow": [
+          "_tag"
+        ]
+      }
+    ],
+    "eslint/max-lines-per-function": [
+      "error",
+      {
+        "max": 100,
+        "skipBlankLines": true,
+        "skipComments": true
+      }
+    ],
+    "eslint/max-params": [
+      "error",
+      7
+    ],
+    "eslint/max-depth": [
+      "error",
+      3
+    ],
+    "eslint/max-nested-callbacks": [
+      "error",
+      4
+    ],
+    "import/no-default-export": "error",
+    "typescript/only-throw-error": "error",
+    "typescript/consistent-type-imports": "error",
+    "unicorn/no-array-callback-reference": "off",
+    "typescript/require-await": "error",
+    "unicorn/no-useless-undefined": "off",
+    "typescript/prefer-nullish-coalescing": "error",
+    "typescript/strict-boolean-expressions": "error"
+  },
+  "overrides": [
+    {
+      "files": [
+        "packages/core/src/recording/**/*.ts"
+      ],
+      "rules": {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "node:fs",
+                  "node:fs/promises",
+                  "node:path",
+                  "node:child_process"
+                ],
+                "message": "recording/ is pure: what a print is and whether it still holds are functions of file text. Take the file's text, or a function that reads it, as an argument.",
+                "allowTypeImports": true
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "packages/core/src/hook/**/*.ts",
+        "packages/vitest/src/setup.ts"
+      ],
+      "rules": {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "@orkatest/*",
+                  "yaml",
+                  "vitest",
+                  "vitest/*"
+                ],
+                "allowTypeImports": true,
+                "message": "The recording hook and the vitest setup file run inside the project's own processes. Import only Node's built-ins and files of core that do the same; a type-only import is erased and is fine."
+              }
+            ]
+          }
+        ]
+      },
+      "excludeFiles": [
+        "**/*.test.ts"
+      ]
+    },
+    {
+      "files": [
+        "packages/cli/src/**/*.ts",
+        "packages/cli/build.ts",
+        "packages/cli/bin/*.js",
+        "packages/vitest/src/plugin.ts",
+        "packages/vitest/src/vitest-stage.ts"
+      ],
+      "rules": {
+        "eslint/no-console": "off"
+      }
+    },
+    {
+      "files": [
+        "test/**/*.ts",
+        "packages/*/src/**/*.test.ts"
+      ],
+      "rules": {
+        "eslint/no-console": "off",
+        "typescript/no-unsafe-type-assertion": "off",
+        "vitest/no-conditional-in-test": "off",
+        "vitest/no-conditional-expect": "off",
+        "eslint/max-lines-per-function": "off"
+      }
+    }
+  ],
+  "ignorePatterns": [
+    "test/fixtures/**",
+    "**/dist/**"
+  ]
+}

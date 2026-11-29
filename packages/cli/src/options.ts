@@ -1,0 +1,121 @@
+// The arguments of a run, and where its records are kept.
+
+import { join } from "node:path"
+import { ACROSS, type Across } from "@orkatest/core/machine"
+import { commonDir } from "@orkatest/core/tree"
+import { Refused } from "./refused.ts"
+
+export const USAGE = `usage: orkatest [options] <command>…
+       orkatest [options] -- <word>…
+       orkatest changed [--select <file>] [--since-tree <tree>] [--base <commit>]
+       orkatest proofs publish|read|run …
+
+options:
+  --label <name>         what units and prints are kept under (default: the plugin's name)
+  --seal <tool>          a tool a test may run in a directory it made and still be printed; repeatable
+  --no-prints            record nothing, and skip on no print
+  --no-units             keep no unit proofs
+  --no-pass-cache        run every unclaimed stage, even on a tree it passed on
+  --across platform|os   what unit proofs and passes may cross (default: platform)
+  --ignore-generated     leave files .gitattributes marks linguist-generated out of the tree
+  --related              run only the test files related to what changed
+  --select <file>        the project's reads: and held_back: tables, for --related
+  --since-tree <tree>    measure change from this tree (default: the last pass here)
+  --base <commit>        the commit the branch was cut from
+  --parallel             start consecutive unclaimed stages together
+  --keep-going           run every claimed stage after a failure
+  --store <dir>          where records are kept (default: <git common dir>/orkatest)`
+
+/** What the arguments ask for. */
+export interface Parsed {
+  readonly commands: readonly string[]
+  readonly label: string | undefined
+  readonly sealed: readonly string[]
+  readonly prints: boolean
+  readonly units: boolean
+  readonly passCache: boolean
+  readonly across: Across
+  readonly ignoreGenerated: boolean
+  readonly related: boolean
+  readonly select: string | undefined
+  readonly sinceTree: string | undefined
+  readonly base: string | undefined
+  readonly parallel: boolean
+  readonly keepGoing: boolean
+  readonly store: string | undefined
+}
+
+const SWITCHES = new Set([
+  "--no-prints",
+  "--no-units",
+  "--no-pass-cache",
+  "--ignore-generated",
+  "--related",
+  "--parallel",
+  "--keep-going",
+])
+export const VALUED: ReadonlySet<string> = new Set([
+  "--label",
+  "--seal",
+  "--across",
+  "--select",
+  "--since-tree",
+  "--base",
+  "--store",
+])
+
+/** The arguments as options and commands; refused, saying why, where one is malformed. */
+export const parse = (args: readonly string[]): Parsed => {
+  const switches = new Set<string>()
+  const values = new Map<string, string[]>()
+  const commands: string[] = []
+  for (let at = 0; at < args.length; at += 1) {
+    const arg = args[at] ?? ""
+    if (arg === "--") {
+      const words = args.slice(at + 1)
+      if (words.length > 0) commands.push(words.join(" "))
+      break
+    }
+    if (SWITCHES.has(arg)) switches.add(arg)
+    else if (VALUED.has(arg)) {
+      const value = args[at + 1]
+      if (value === undefined || value.startsWith("--")) throw new Refused(`${arg} needs a value`)
+      values.set(arg, [...(values.get(arg) ?? []), value])
+      at += 1
+    } else if (arg.startsWith("--")) throw new Refused(`${arg}: no such option`)
+    else commands.push(arg)
+  }
+  const one = (name: string): string | undefined => values.get(name)?.at(-1)
+  const across = one("--across") ?? "platform"
+  const known = ACROSS.find((a) => a === across)
+  if (known === undefined) throw new Refused(`--across ${across}: platform or os`)
+  const select = one("--select")
+  if (select !== undefined && !switches.has("--related"))
+    throw new Refused("--select needs --related")
+  return {
+    commands,
+    label: one("--label"),
+    sealed: values.get("--seal") ?? [],
+    prints: !switches.has("--no-prints"),
+    units: !switches.has("--no-units"),
+    passCache: !switches.has("--no-pass-cache"),
+    across: known,
+    ignoreGenerated: switches.has("--ignore-generated"),
+    related: switches.has("--related"),
+    select,
+    sinceTree: one("--since-tree"),
+    base: one("--base"),
+    parallel: switches.has("--parallel"),
+    keepGoing: switches.has("--keep-going"),
+    store: one("--store"),
+  }
+}
+
+/** Where records are kept: the repository's common directory, which every worktree shares. */
+export const storeDir = (root: string, given: string | undefined): string => {
+  if (given !== undefined) return given
+  const common = commonDir(root)
+  return common === undefined
+    ? join(root, "node_modules", ".cache", "orkatest")
+    : join(common, "orkatest")
+}

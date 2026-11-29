@@ -1,0 +1,536 @@
+// The file store: one empty file per whole-command pass under `passes/`, one file of units
+// per unit key under `units/`, one file per name and checkout under `trees/` naming the tree
+// it last passed on there, and up to `PRINTS_PER_UNIT` prints per unit under
+// `prints/<key>/`, beside `prints/texts/` — the source texts a print's `Code` and `Barrel`
+// inputs were recorded from, by sha, which a later checkout is diffed against. A copy of
+// `prints/` laid out the same way is what `packed` hands out and `adopt` takes in.
+//
+// Passes and unit files are never pruned: a pass is an empty file, a unit file is the lines
+// its runs wrote, and a key nothing will ask for again costs one directory entry. Prints
+// are, because every worktree shares them.
+//
+// **A print is named by its unit and its inputs**, so a run on other content — `main`'s,
+// or another branch's — adds a print beside the one a branch relies on rather than
+// replacing it. A unit is skipped when any of its prints holds. Its least recently used
+// print goes first once it has more than `PRINTS_PER_UNIT`, and a print is used when it is
+// written, adopted or skipped on: its modified time is that use. A text goes when the
+// print evicted last naming it does.
+
+import { spawnSync } from "node:child_process"
+import { createHash } from "node:crypto"
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
+import {
+  appendFile,
+  copyFile,
+  mkdir,
+  readdir,
+  readFile,
+  rm,
+  stat as statFile,
+  utimes,
+  writeFile,
+} from "node:fs/promises"
+import { dirname, isAbsolute, join, relative, sep } from "node:path"
+import { lastTreeKey } from "./keys.ts"
+import { type Machine, THIS_MACHINE } from "./machine.ts"
+import { barrelGrows } from "./recording/barrel.ts"
+import { confined } from "./recording/confined.ts"
+import { decodePrint, decodeRecording, decodeRunnerRecording, parsed } from "./recording/decode.ts"
+import { factValueWith } from "./recording/facts.ts"
+import { type Printed, printOf } from "./recording/print.ts"
+import { acceptedOn } from "./recording/trust.ts"
+import type { Assumption, Facet, Print, RunnerRecording, UnitRecording } from "./recording/types.ts"
+
+/** One file of a packed copy of the prints: its name inside `prints/`, and where it is now. */
+export interface PackedFile {
+  readonly name: string
+  readonly path: string
+}
+
+export interface Store {
+  /** The directory the store keeps everything under. */
+  readonly dir: string
+  readonly machine: Machine
+  /** Whether a whole command passed under `key`. */
+  readonly passed: (key: string) => Promise<boolean>
+  readonly recordPass: (key: string) => Promise<void>
+  /** The tree `name` last passed on in the checkout at `cwd`, whatever the command said then. */
+  readonly lastPassed: (name: string, cwd: string) => Promise<string | undefined>
+  readonly passedOn: (name: string, cwd: string, tree: string) => Promise<void>
+  /** The units proven under a unit key, each once. */
+  readonly proven: (key: string) => Promise<readonly string[]>
+  readonly prove: (key: string, units: readonly string[]) => Promise<void>
+  /** The units whose prints under a print key still hold in the checkout at `cwd`. */
+  readonly printed: (key: string, cwd: string) => Promise<readonly string[]>
+  /** Keep a print for each of `units` the recording under `recording` covers once and surely. */
+  readonly print: (
+    key: string,
+    cwd: string,
+    recording: string,
+    units: readonly string[],
+  ) => Promise<void>
+  /** Every file of the prints under `key` — of `units` alone, where given — and the texts they name. */
+  readonly packed: (key: string, units?: readonly string[]) => Promise<readonly PackedFile[]>
+  /** Copy the prints under `key` in the prints directory `from` over this store's own. */
+  readonly adopt: (key: string, from: string) => Promise<readonly string[]>
+}
+
+const sha = (bytes: string | Buffer): string => createHash("sha256").update(bytes).digest("hex")
+
+const codeOf = (cause: unknown): unknown =>
+  typeof cause === "object" && cause !== null && "code" in cause ? cause.code : undefined
+
+/** Each unit once, and none where nothing was ever proven under the key. */
+const readUnits = async (path: string): Promise<readonly string[]> => {
+  try {
+    return [...new Set((await readFile(path, "utf8")).split("\n").filter((u) => u !== ""))]
+  } catch (cause) {
+    if (codeOf(cause) === "ENOENT") return []
+    throw cause
+  }
+}
+
+/**
+ * A file's text, or `""` — which decodes as nothing — where it is gone. Another run's
+ * `keepPrints` evicts prints, so one listed a moment ago may be removed before it is read;
+ * any other failure is still the store's.
+ */
+const textOrEmpty = async (path: string): Promise<string> => {
+  try {
+    return await readFile(path, "utf8")
+  } catch (cause) {
+    if (codeOf(cause) === "ENOENT") return ""
+    throw cause
+  }
+}
+
+/** One fact about a path, computed as the hook computed it when the test ran. */
+const factValue = factValueWith({
+  statSync: (path) => statSync(path),
+  readdirSync: (path) => readdirSync(path),
+  content: (path) => sha(readFileSync(path)),
+  sha,
+})
+
+/**
+ * Whether JavaScript compiles as a module, asked of a child `node --check`: Node compiles a
+ * module without running it only that way or behind a flag. With no `NODE_OPTIONS`, so no
+ * loader of the run compiles it instead. Only an edit already confined to uncalled bodies
+ * gets this far.
+ */
+const compiles = (javascript: string): boolean => {
+  const { NODE_OPTIONS: _, ...env } = process.env
+  const checked = spawnSync(process.execPath, ["--input-type=module", "--check"], {
+    input: javascript,
+    env,
+    stdio: ["pipe", "ignore", "ignore"],
+  })
+  return checked.status === 0
+}
+
+const textAt = (path: string): string | undefined => {
+  try {
+    return readFileSync(path, "utf8")
+  } catch {
+    return undefined
+  }
+}
+
+/** Where the checkout at `cwd` holds the path a print names: relative inside it, absolute outside. */
+const pathIn = (cwd: string, path: string): string => (isAbsolute(path) ? path : join(cwd, path))
+
+/** How a checkout is read: one fact of a path, and its text. */
+interface Reading {
+  readonly fact: (path: string, facet: Facet) => string | undefined
+  readonly text: (path: string) => string | undefined
+}
+
+/**
+ * Whether every input of `print` agrees with the checkout at `cwd`. `reading` is shared
+ * across one lookup's prints, which mostly hold the same files.
+ */
+const holds = (print: Print, cwd: string, texts: string, reading: Reading): boolean =>
+  print.inputs.every((input) => {
+    const path = pathIn(cwd, input.path)
+    if (input._tag === "Exact") return reading.fact(path, input.facet) === input.value
+    if (reading.fact(path, "content") === input.sha) return true
+    const old = textAt(join(texts, input.sha))
+    const now = reading.text(path)
+    if (old === undefined || now === undefined) return false
+    if (input._tag === "Code") return confined(old, now, input.allowed, compiles)
+    return barrelGrows(old, now, {
+      path: input.path,
+      loaded: new Set(input.loaded),
+      manifest: (at) => reading.text(pathIn(cwd, at)),
+    })
+  })
+
+/** This machine's disk, each fact computed once. */
+const readingHere = (): Reading => {
+  const facts = new Map<string, string | undefined>()
+  return {
+    fact: (path, facet) => {
+      const key = `${facet}\n${path}`
+      if (!facts.has(key)) facts.set(key, factValue(path, facet))
+      return facts.get(key)
+    },
+    text: textAt,
+  }
+}
+
+/** A path as a checkout at `cwd` names it in a print: relative inside it, absolute outside. */
+const withinOf =
+  (cwd: string) =>
+  (path: string): string => {
+    const inside = relative(cwd, path)
+    return inside.startsWith(`..${sep}`) || isAbsolute(inside) ? path : inside
+  }
+
+/**
+ * What a run left to make prints of, without the units' recordings themselves: those are
+ * read one at a time by `eachPrintOf`, because a whole suite's can be larger than the heap.
+ */
+interface Recorded {
+  /** Where the hook wrote its recordings. */
+  readonly dir: string
+  /** Every runner's recording, by its pid: each is small and shared by many units. */
+  readonly runners: ReadonlyMap<number, RunnerRecording>
+  /** The file of each wanted unit's recording, by the unit, for a unit recorded exactly once. */
+  readonly files: ReadonlyMap<string, string>
+}
+
+/** What `recordedIn` needs of a recording file: a unit's test, or a runner's whole recording. */
+const outlineOf = (
+  text: string,
+): { readonly kind: "unit"; readonly test: string } | RunnerRecording | undefined => {
+  try {
+    const value: unknown = JSON.parse(text)
+    if (typeof value !== "object" || value === null) return undefined
+    const kind: unknown = Reflect.get(value, "kind")
+    const test: unknown = Reflect.get(value, "test")
+    if (kind === "unit") return typeof test === "string" ? { kind: "unit", test } : undefined
+    return decodeRunnerRecording(value)
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * What the hook wrote under `dir` for `units` of the checkout at `cwd`, a file at a time. A
+ * unit file that is read here and then fails to decode whole still counts against its unit
+ * being recorded once, which loses that unit a print and never makes a wrong one.
+ */
+const recordedIn = async (
+  dir: string,
+  cwd: string,
+  units: readonly string[],
+): Promise<Recorded> => {
+  const names = (await readdir(dir).catch(() => [])).filter((n) => n.endsWith(".json"))
+  const wanted = new Set(units)
+  const runners = new Map<number, RunnerRecording>()
+  // `undefined` for a unit recorded more than once, which no file covers surely.
+  const files = new Map<string, string | undefined>()
+  for (const name of names) {
+    // oxlint-disable-next-line no-await-in-loop -- one recording at a time is the bound on the heap
+    const outline = outlineOf(await readFile(join(dir, name), "utf8"))
+    if (outline === undefined) continue
+    if (outline.kind === "runner") {
+      runners.set(outline.pid, outline)
+      continue
+    }
+    const unit = relative(cwd, outline.test)
+    if (wanted.has(unit)) files.set(unit, files.has(unit) ? undefined : join(dir, name))
+  }
+  const once = [...files].flatMap(([unit, file]): [string, string][] =>
+    file === undefined ? [] : [[unit, file]],
+  )
+  return { dir, runners, files: new Map(once) }
+}
+
+/** A print made, and the source texts its `Code` inputs name. */
+type Made = Extract<Printed, { readonly _tag: "Printed" }>
+
+/**
+ * Hand `each` the print of each unit `recorded` covers once and surely, with the unit's
+ * recording. One recording is decoded at a time, and `each` keeps only what it needs of it.
+ */
+const eachPrintOf = async (
+  cwd: string,
+  recorded: Recorded,
+  each: (made: Made, recording: UnitRecording) => Promise<void>,
+): Promise<void> => {
+  const sources = {
+    within: withinOf(cwd),
+    generated: (s: string) => textAt(join(recorded.dir, "scripts", s)),
+    text: (path: string) => textAt(pathIn(cwd, path)),
+    sha,
+  }
+  for (const [unit, file] of recorded.files) {
+    // oxlint-disable-next-line no-await-in-loop -- one recording at a time is the bound on the heap
+    const recording = parsed(await readFile(file, "utf8"), decodeRecording)
+    if (recording?.kind !== "unit") continue
+    const printed = printOf(unit, recording, recorded.runners.get(recording.runner), sources)
+    // oxlint-disable-next-line no-await-in-loop -- as above: what `each` writes, it writes before the next is read
+    if (printed._tag === "Printed") await each(printed, recording)
+  }
+}
+
+/**
+ * How many prints one unit keeps: `main`'s and one for each branch open at once on other
+ * content, each still saving reruns, without one busy unit's history growing unbounded.
+ */
+export const PRINTS_PER_UNIT = 10
+
+/** Every file name of `unit`'s prints starts with this. */
+const unitPrefix = (unit: string): string => `${sha(unit)}.`
+
+/**
+ * A print's file name: its unit, and its inputs in an order that does not depend on the
+ * order the hook happened to record them in, so a rerun on the same content renames nothing.
+ */
+const printName = (print: Print): string =>
+  `${unitPrefix(print.unit)}${sha(JSON.stringify([print.inputs.map((i) => JSON.stringify(i)).toSorted(), print.assumes ?? []]))}.json`
+
+/** The shas of the texts `print`'s `Code` and `Barrel` inputs name. */
+const textsOf = (print: Print): readonly string[] =>
+  print.inputs.flatMap((input) => (input._tag === "Exact" ? [] : [input.sha]))
+
+/** The prints of `unit` under `at` past the `PRINTS_PER_UNIT` most recently used. */
+const leastUsed = async (
+  at: string,
+  names: readonly string[],
+  unit: string,
+): Promise<readonly string[]> => {
+  const prefix = unitPrefix(unit)
+  const own = names.filter((n) => n.startsWith(prefix) && n.endsWith(".json"))
+  if (own.length <= PRINTS_PER_UNIT) return []
+  const used = await Promise.all(
+    own.map(async (name) => ({ name, at: (await statFile(join(at, name))).mtimeMs })),
+  )
+  return used
+    .toSorted((x, y) => y.at - x.at || x.name.localeCompare(y.name))
+    .slice(PRINTS_PER_UNIT)
+    .map((u) => u.name)
+}
+
+/**
+ * Hand `each` every print in `paths` that decodes, with its place in `paths`, one at a
+ * time, so the heap holds one print however many the store keeps.
+ */
+const eachPrint = async (
+  paths: readonly string[],
+  each: (print: Print, at: number) => void,
+  read: (path: string) => Promise<string> = textOrEmpty,
+): Promise<void> => {
+  for (const [at, path] of paths.entries()) {
+    // oxlint-disable-next-line no-await-in-loop -- one print at a time is the bound on the heap
+    const print = parsed(await read(path), decodePrint)
+    if (print !== undefined) each(print, at)
+  }
+}
+
+/** The shas the prints in `paths` name. A file gone or undecodable names none. */
+const textsNamedBy = async (paths: readonly string[]): Promise<ReadonlySet<string>> => {
+  const named = new Set<string>()
+  await eachPrint(
+    paths,
+    (print) => {
+      for (const s of textsOf(print)) named.add(s)
+    },
+    (path) => readFile(path, "utf8").catch(() => ""),
+  )
+  return named
+}
+
+/** The shas every print under every key in `prints` names. */
+const namedTexts = async (prints: string): Promise<ReadonlySet<string>> => {
+  const keys = (await readdir(prints, { withFileTypes: true }))
+    .filter((e) => e.isDirectory() && e.name !== "texts")
+    .map((e) => join(prints, e.name))
+  const paths = await Promise.all(
+    keys.map(async (at) =>
+      (await readdir(at).catch(() => []))
+        .filter((n) => n.endsWith(".json"))
+        .map((n) => join(at, n)),
+    ),
+  )
+  return textsNamedBy(paths.flat())
+}
+
+/** Where the prints are kept, and the source texts they name. */
+interface Places {
+  readonly prints: string
+  readonly texts: string
+}
+
+/**
+ * Keep a print for each unit `recorded` covers once and surely, and drop each such unit's
+ * least recently used prints past `PRINTS_PER_UNIT`, with every text no print left names.
+ * A unit that ran without a print keeps the prints it had: they may still hold on other
+ * content.
+ *
+ * Another run keeping prints at the same time can lose a text this one removes as unnamed.
+ * A `Code` input whose text is gone then matches only the exact content it was recorded
+ * on, which costs a rerun and never skips wrongly.
+ */
+const keepPrints = async (
+  places: Places,
+  key: string,
+  cwd: string,
+  recorded: Recorded,
+): Promise<void> => {
+  const at = join(places.prints, key)
+  await mkdir(at, { recursive: true })
+  await mkdir(places.texts, { recursive: true })
+  const kept = new Set<string>()
+  await eachPrintOf(cwd, recorded, async ({ print, texts }) => {
+    await Promise.all([
+      ...[...texts].map(([s, t]) => writeFile(join(places.texts, s), t)),
+      writeFile(join(at, printName(print)), JSON.stringify(print)),
+    ])
+    kept.add(print.unit)
+  })
+  const names = await readdir(at)
+  const dropped = (await Promise.all([...kept].map((u) => leastUsed(at, names, u)))).flat()
+  const orphans = await textsNamedBy(dropped.map((name) => join(at, name)))
+  await Promise.all(dropped.map((name) => rm(join(at, name), { force: true })))
+  if (orphans.size === 0) return
+  const named = await namedTexts(places.prints)
+  await Promise.all(
+    [...orphans]
+      .filter((s) => !named.has(s))
+      .map((s) => rm(join(places.texts, s), { force: true })),
+  )
+}
+
+/** Whether a machine accepting `accepts` may skip on `print`: it leans on nothing else. */
+const accepted = (print: Print, accepts: readonly Assumption[]): boolean =>
+  (print.assumes ?? []).every((a) => accepts.includes(a))
+
+/** A print that holds: the file it is kept in, and its unit. */
+interface Kept {
+  readonly path: string
+  readonly unit: string
+}
+
+/** The prints in `paths` that lean on nothing outside `accepts` and that `held` holds. */
+const heldAmong = async (
+  paths: readonly string[],
+  accepts: readonly Assumption[],
+  held: (print: Print) => boolean,
+): Promise<readonly Kept[]> => {
+  const kept: Kept[] = []
+  await eachPrint(paths, (print, at) => {
+    if (accepted(print, accepts) && held(print))
+      kept.push({ path: paths[at] ?? "", unit: print.unit })
+  })
+  return kept
+}
+
+/**
+ * Mark `held` used, so they outlive prints nobody skips on, and answer their units once
+ * each. A print pruned meanwhile is left gone: marking it costs nothing it could save.
+ */
+const used = async (held: readonly Kept[]): Promise<readonly string[]> => {
+  const now = new Date()
+  await Promise.all(held.map((k) => utimes(k.path, now, now).catch(() => undefined)))
+  return [...new Set(held.map((k) => k.unit))]
+}
+
+/**
+ * Every file of the prints under `key` in the prints directory `prints` — of `units`
+ * alone, where given — and every text they name, by the name each has inside that
+ * directory. A print that does not decode is left behind, as `printed` would ignore it.
+ */
+const packedIn = async (
+  prints: string,
+  key: string,
+  units: readonly string[] | undefined,
+): Promise<{ readonly files: readonly PackedFile[]; readonly units: readonly string[] }> => {
+  const at = join(prints, key)
+  const names = (await readdir(at).catch(() => [])).filter((n) => n.endsWith(".json"))
+  const unitOf = new Map<number, string>()
+  const shas = new Set<string>()
+  await eachPrint(
+    names.map((name) => join(at, name)),
+    (print, i) => {
+      if (units !== undefined && !units.includes(print.unit)) return
+      unitOf.set(i, print.unit)
+      for (const s of textsOf(print)) shas.add(s)
+    },
+  )
+  const files: PackedFile[] = []
+  const found: string[] = []
+  for (const [i, name] of names.entries()) {
+    const unit = unitOf.get(i)
+    if (unit === undefined) continue
+    files.push({ name: `${key}/${name}`, path: join(at, name) })
+    found.push(unit)
+  }
+  for (const s of [...shas].toSorted()) {
+    const path = join(prints, "texts", s)
+    // A text that is gone leaves its print unable to match an edit, never to match wrongly.
+    if (existsSync(path)) files.push({ name: `texts/${s}`, path })
+  }
+  return { files, units: [...new Set(found)] }
+}
+
+/**
+ * Copy the prints under `key` in `from`, and their texts, over this store's own. A unit
+ * can end up with more than `PRINTS_PER_UNIT`; the next print kept of it trims them.
+ */
+const adoptInto = async (prints: string, from: string, key: string): Promise<readonly string[]> => {
+  const { files, units } = await packedIn(from, key, undefined)
+  await Promise.all(
+    [...new Set(files.map((f) => dirname(join(prints, f.name))))].map((d) =>
+      mkdir(d, { recursive: true }),
+    ),
+  )
+  await Promise.all(files.map((f) => copyFile(f.path, join(prints, f.name))))
+  return units
+}
+
+/** The store kept under `dir`, made on first write. */
+export const openStore = (dir: string, machine: Machine = THIS_MACHINE): Store => {
+  const passes = join(dir, "passes")
+  const trees = join(dir, "trees")
+  const units = join(dir, "units")
+  const places: Places = { prints: join(dir, "prints"), texts: join(dir, "prints", "texts") }
+  return {
+    dir,
+    machine,
+    passed: (key) => Promise.resolve(existsSync(join(passes, key))),
+    recordPass: async (key) => {
+      await mkdir(passes, { recursive: true })
+      await writeFile(join(passes, key), "")
+    },
+    // None kept is no pass in this checkout yet.
+    lastPassed: async (name, cwd) =>
+      (await textOrEmpty(join(trees, lastTreeKey(name, cwd)))).trim() || undefined,
+    passedOn: async (name, cwd, tree) => {
+      await mkdir(trees, { recursive: true })
+      await writeFile(join(trees, lastTreeKey(name, cwd)), `${tree}\n`)
+    },
+    proven: (key) => readUnits(join(units, key)),
+    prove: async (key, proved) => {
+      if (proved.length === 0) return
+      await mkdir(units, { recursive: true })
+      await appendFile(join(units, key), proved.map((u) => `${u}\n`).join(""))
+    },
+    printed: async (key, cwd) => {
+      const at = join(places.prints, key)
+      const paths = (await readdir(at).catch(() => [])).map((name) => join(at, name))
+      const reading = readingHere()
+      const held = await heldAmong(paths, acceptedOn(machine.trusts), (print) =>
+        holds(print, cwd, places.texts, reading),
+      )
+      return used(held)
+    },
+    print: async (key, cwd, recording, proved) => {
+      const recorded = await recordedIn(recording, cwd, proved)
+      await keepPrints(places, key, cwd, recorded)
+    },
+    packed: async (key, of) => (await packedIn(places.prints, key, of)).files,
+    adopt: (key, from) => adoptInto(places.prints, from, key),
+  }
+}

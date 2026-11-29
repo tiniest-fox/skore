@@ -1,0 +1,113 @@
+# orkatest
+
+orkatest wraps a test command and skips every test file it has already proven. It was
+extracted from Orkestra's check caching so it can run without Orkestra.
+
+```bash
+orkatest -- vitest run          # one command, as words after --
+orkatest 'pnpm test'            # a pnpm script, resolved into its stages
+orkatest 'pnpm lint' 'pnpm test'
+```
+
+Run it from the root of the checkout. The first run records; later runs skip.
+
+## What it skips
+
+A test file is skipped in two cases:
+
+| Record | Kept under | Skips the test file when |
+|---|---|---|
+| a **unit proof** | the tree, the label, the platform | it passed on this exact tree before |
+| a **print** | the label, the OS and architecture, the sealed tools | nothing it depended on has changed, on any tree |
+
+A stage that no runner plugin claims, such as `oxlint` or `tsc`, is skipped whole when it
+passed on this exact tree before (a **pass**).
+
+The **tree** is the checkout's files as `git write-tree` would hash them: committed or
+not, untracked included, ignored files left out.
+
+A **print** is made by the recording hook, which loads into every Node process of the run
+through `NODE_OPTIONS=--import`. For each test file, it records every file the test read,
+every module it loaded and which of its functions ran, and every process it started. A
+later run skips the test file while every input still matches:
+
+- A file read or loaded as data must have the same bytes.
+- A source file may change only inside the body of a function the test never called.
+- A barrel file (only `export … from` lines) may gain names.
+
+A test file the hook cannot account for always runs. That includes a test that writes
+into the project, starts a tool that is not sealed (`--seal`), or opens a network
+connection. The hook does not record environment variables, the clock or randomness, so a
+test whose result depends on one of them can be skipped wrongly.
+
+Some inputs can only be assumed, such as "the installed packages are what the lockfile
+says". A print names each assumption it relies on, and a machine where `CI` is set uses no
+print that names one.
+
+## Options
+
+```
+--label <name>         what units and prints are kept under (default: the plugin's name)
+--seal <tool>          a tool a test may run in a directory it made and still be printed
+--no-prints            record nothing, and skip on no print
+--no-units             keep no unit proofs
+--no-pass-cache        run every unclaimed stage, even on a tree it passed on
+--across platform|os   what unit proofs and passes may cross (default: platform)
+--ignore-generated     leave out of the tree the files .gitattributes marks linguist-generated
+--related              run only the test files related to what changed since the last pass
+--select <file>        the project's reads: and held_back: tables, for --related
+--parallel             start consecutive unclaimed stages together
+--keep-going           run every claimed stage after a failure
+--store <dir>          where records are kept (default: <git common dir>/orkatest)
+```
+
+The default store is inside the repository's git directory, so every worktree of the
+repository shares it and nothing needs to be ignored.
+
+## CI
+
+Records stay on the machine that made them. To let CI skip what a laptop proved, publish
+them with the commit and fetch them on CI before the run:
+
+```bash
+orkatest proofs publish                         # after the commit, nothing uncommitted
+orkatest proofs fetch --prints-from <head tree> # on CI
+orkatest 'pnpm test'
+```
+
+`publish` pushes to `origin` under `refs/passes/<HEAD^{tree}>`. A record is used only on a
+machine with the same OS and architecture, so records from a macOS laptop skip nothing on a
+Linux runner.
+
+## Packages
+
+| Package | Contents |
+|---|---|
+| `@orkatest/core` | the recording hook, prints, the store, keys, the tree hash, sessions, and the plugin interfaces. No runtime dependencies. |
+| `@orkatest/vitest` | the vitest runner plugin: its setup file, the process that runs vitest through its Node API, the failure report, and `--related` selection. |
+| `orkatest` | the CLI: the pnpm resolver, unclaimed stages, the run loop, and `proofs`. |
+
+There are two kinds of plugin:
+
+- A **resolver** expands one command into stages, as the pnpm resolver turns `pnpm test`
+  into the parts of that script.
+- A **runner plugin** claims a stage it can run test file by test file. It declares a
+  `HookProfile`, which tells the recording hook which processes are its runner and its
+  workers.
+
+## With Orkestra
+
+orkatest reads Orkestra's `ORKESTRA_PASSED_TREE`, `ORKESTRA_BASE_COMMIT`,
+`ORKESTRA_UNITS_PROVEN` and `ORKESTRA_UNITS_OUT` when they are set, so a check script can
+call it in place of Orkestra's stage runner. `notes/TODO/2026-11-29-oxlint-oxfmt.md` lists
+the steps to switch Orkestra over.
+
+## Development
+
+```bash
+pnpm install
+pnpm verify   # fmt:check, check, lint, test
+```
+
+Node 24 or later. The packages run from source with Node's type stripping, so there is no
+build step for development.

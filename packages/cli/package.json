@@ -1,0 +1,20 @@
+{
+  "name": "orkatest",
+  "version": "0.1.0",
+  "description": "Wrap a test command, and skip every test file already proven.",
+  "license": "MIT",
+  "bin": {
+    "orkatest": "./bin/orkatest.js"
+  },
+  "type": "module",
+  "exports": {
+    "./*": {
+      "types": "./src/*.ts",
+      "default": "./src/*.ts"
+    }
+  },
+  "dependencies": {
+    "@orkatest/core": "workspace:*",
+    "@orkatest/vitest": "workspace:*"
+  }
+}

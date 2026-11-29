@@ -1,0 +1,7 @@
+[tools]
+node = "26.5.0"
+pnpm = "10.34.5"
+
+[tasks.verify]
+description = "fmt:check -> check -> lint -> test (all must pass, zero warnings)"
+run = "pnpm verify"
