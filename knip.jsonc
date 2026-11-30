@@ -1,0 +1,28 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "workspaces": {
+    ".": {
+      "entry": ["test/**/*.test.ts"],
+      "project": ["test/**/*.ts", "vitest.config.ts"],
+      "ignore": ["test/fixtures/**"],
+      // The fixture projects' esbuild, which `--related` loads from the project as vitest
+      // is: the flow tests link this checkout's node_modules into each fixture.
+      "ignoreDependencies": ["esbuild"],
+    },
+    "packages/core": {
+      "entry": ["src/hook/recording-hook.ts", "src/**/*.test.ts"],
+      "project": ["src/**/*.ts"],
+    },
+    "packages/vitest": {
+      "entry": ["src/setup.ts", "src/vitest-stage.ts", "src/plugin.ts", "src/**/*.test.ts"],
+      "project": ["src/**/*.ts"],
+    },
+    "packages/cli": {
+      "entry": ["bin/orkatest.js", "src/main.ts", "src/**/*.test.ts"],
+      "project": ["src/**/*.ts", "bin/*.js"],
+    },
+  },
+  // Every package exports `./*`, so every source file is an entry; check their exports too.
+  "includeEntryExports": true,
+  "ignoreExportsUsedInFile": true,
+}

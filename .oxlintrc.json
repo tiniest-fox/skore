@@ -1,14 +1,6 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": [
-    "typescript",
-    "unicorn",
-    "oxc",
-    "import",
-    "promise",
-    "node",
-    "vitest"
-  ],
+  "plugins": ["typescript", "unicorn", "oxc", "import", "promise", "node", "vitest"],
   "categories": {
     "correctness": "error",
     "suspicious": "error",
@@ -56,9 +48,7 @@
     "eslint/no-underscore-dangle": [
       "error",
       {
-        "allow": [
-          "_tag"
-        ]
+        "allow": ["_tag"]
       }
     ],
     "eslint/max-lines-per-function": [
@@ -69,18 +59,9 @@
         "skipComments": true
       }
     ],
-    "eslint/max-params": [
-      "error",
-      7
-    ],
-    "eslint/max-depth": [
-      "error",
-      3
-    ],
-    "eslint/max-nested-callbacks": [
-      "error",
-      4
-    ],
+    "eslint/max-params": ["error", 7],
+    "eslint/max-depth": ["error", 3],
+    "eslint/max-nested-callbacks": ["error", 4],
     "import/no-default-export": "error",
     "typescript/only-throw-error": "error",
     "typescript/consistent-type-imports": "error",
@@ -92,21 +73,14 @@
   },
   "overrides": [
     {
-      "files": [
-        "packages/core/src/recording/**/*.ts"
-      ],
+      "files": ["packages/core/src/recording/**/*.ts"],
       "rules": {
         "eslint/no-restricted-imports": [
           "error",
           {
             "patterns": [
               {
-                "group": [
-                  "node:fs",
-                  "node:fs/promises",
-                  "node:path",
-                  "node:child_process"
-                ],
+                "group": ["node:fs", "node:fs/promises", "node:path", "node:child_process"],
                 "message": "recording/ is pure: what a print is and whether it still holds are functions of file text. Take the file's text, or a function that reads it, as an argument.",
                 "allowTypeImports": true
               }
@@ -116,22 +90,14 @@
       }
     },
     {
-      "files": [
-        "packages/core/src/hook/**/*.ts",
-        "packages/vitest/src/setup.ts"
-      ],
+      "files": ["packages/core/src/hook/**/*.ts", "packages/vitest/src/setup.ts"],
       "rules": {
         "eslint/no-restricted-imports": [
           "error",
           {
             "patterns": [
               {
-                "group": [
-                  "@orkatest/*",
-                  "yaml",
-                  "vitest",
-                  "vitest/*"
-                ],
+                "group": ["@orkatest/*", "yaml", "vitest", "vitest/*"],
                 "allowTypeImports": true,
                 "message": "The recording hook and the vitest setup file run inside the project's own processes. Import only Node's built-ins and files of core that do the same; a type-only import is erased and is fine."
               }
@@ -139,9 +105,7 @@
           }
         ]
       },
-      "excludeFiles": [
-        "**/*.test.ts"
-      ]
+      "excludeFiles": ["**/*.test.ts"]
     },
     {
       "files": [
@@ -156,10 +120,7 @@
       }
     },
     {
-      "files": [
-        "test/**/*.ts",
-        "packages/*/src/**/*.test.ts"
-      ],
+      "files": ["test/**/*.ts", "packages/*/src/**/*.test.ts"],
       "rules": {
         "eslint/no-console": "off",
         "typescript/no-unsafe-type-assertion": "off",
@@ -169,8 +130,5 @@
       }
     }
   ],
-  "ignorePatterns": [
-    "test/fixtures/**",
-    "**/dist/**"
-  ]
+  "ignorePatterns": ["test/fixtures/**", "**/dist/**"]
 }

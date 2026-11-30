@@ -1,0 +1,53 @@
+# Runs the whole check chain on a clean machine: `pnpm verify`. Every test file runs on
+# every run; nothing is skipped on an earlier pass.
+#
+# Nothing here needs a secret.
+name: checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# A superseded push buys nothing.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    # A backstop against a hung run, not an assertion about how long the checks take.
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      # node and pnpm come from mise.toml, so the versions live in one place.
+      - uses: jdx/mise-action@v4
+
+      - run: pnpm install --frozen-lockfile
+
+      # Every vitest run makes its temp folders in one directory of its own and removes it
+      # (`test/support/run-tmpdir.ts`). An entry the checks add here is a test, or orkatest
+      # itself, writing past `TMPDIR`.
+      - name: List the temp directory
+        run: ls -A "${TMPDIR:-/tmp}" | sort > "$RUNNER_TEMP/tmp-before"
+
+      - run: pnpm verify
+
+      # `node-compile-cache` is Node's own, which vitest and knip turn on, and which a fresh
+      # runner sees appear.
+      - name: Fail on what the checks left in the temp directory
+        run: |
+          ls -A "${TMPDIR:-/tmp}" | sort > "$RUNNER_TEMP/tmp-after"
+          left=$(comm -13 "$RUNNER_TEMP/tmp-before" "$RUNNER_TEMP/tmp-after" \
+            | grep -Ev '^node-compile-cache$' || true)
+          if [ -n "$left" ]; then
+            echo "The checks left these in ${TMPDIR:-/tmp}, past the run's own temp directory:"
+            echo "$left"
+            exit 1
+          fi

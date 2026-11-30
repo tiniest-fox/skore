@@ -1,8 +1,9 @@
 # oxlint and oxfmt
 
-Written 2026-11-29, when orkatest was extracted from Orkestra. v1 caches oxlint and oxfmt
-only as whole commands: a stage no runner plugin claims is skipped on a tree it already
-passed on.
+**Status, 2026-11-29:** written when orkatest was extracted from Orkestra. Frozen. orkatest
+then cached oxlint and oxfmt only as whole commands: a stage no runner plugin claims is
+skipped on a tree it already passed on. The deferred oxfmt work is
+`notes/todo/oxfmt-per-file.md`.
 
 ## Can oxlint and oxfmt be cached on the hash of each file?
 
@@ -37,5 +38,3 @@ Options, from safest to most useful:
 4. Record what the type checker read for each file, as the recording hook does for tests.
    Sound and useful, but oxlint's type-aware mode runs in a Go binary (`tsgolint`), where
    a Node hook sees nothing.
-
-The other follow-ups from the extraction are in `2026-11-29-orkatest-followups.md`.

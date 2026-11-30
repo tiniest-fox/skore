@@ -15,10 +15,10 @@ Run it from the root of the checkout. The first run records; later runs skip.
 
 A test file is skipped in two cases:
 
-| Record | Kept under | Skips the test file when |
-|---|---|---|
-| a **unit proof** | the tree, the label, the platform | it passed on this exact tree before |
-| a **print** | the label, the OS and architecture, the sealed tools | nothing it depended on has changed, on any tree |
+| Record           | Kept under                                           | Skips the test file when                        |
+| ---------------- | ---------------------------------------------------- | ----------------------------------------------- |
+| a **unit proof** | the tree, the label, the platform                    | it passed on this exact tree before             |
+| a **print**      | the label, the OS and architecture, the sealed tools | nothing it depended on has changed, on any tree |
 
 A stage that no runner plugin claims, such as `oxlint` or `tsc`, is skipped whole when it
 passed on this exact tree before (a **pass**).
@@ -99,11 +99,11 @@ Linux runner.
 
 ## Packages
 
-| Package | Contents |
-|---|---|
-| `@orkatest/core` | the recording hook, prints, the store, keys, the tree hash, sessions, and the plugin interfaces. No runtime dependencies. |
+| Package            | Contents                                                                                                                                    |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@orkatest/core`   | the recording hook, prints, the store, keys, the tree hash, sessions, and the plugin interfaces. No runtime dependencies.                   |
 | `@orkatest/vitest` | the vitest runner plugin: its setup file, the process that runs vitest through its Node API, the failure report, and `--related` selection. |
-| `orkatest` | the CLI: the pnpm resolver, unclaimed stages, the run loop, and `proofs`. |
+| `orkatest`         | the CLI: the pnpm resolver, unclaimed stages, the run loop, and `proofs`.                                                                   |
 
 There are two kinds of plugin:
 
@@ -117,14 +117,14 @@ There are two kinds of plugin:
 
 orkatest reads Orkestra's `ORKESTRA_PASSED_TREE`, `ORKESTRA_BASE_COMMIT`,
 `ORKESTRA_UNITS_PROVEN` and `ORKESTRA_UNITS_OUT` when they are set, so a check script can
-call it in place of Orkestra's stage runner. `notes/TODO/2026-11-29-orkatest-followups.md` lists
-the steps to switch Orkestra over.
+call it in place of Orkestra's stage runner. `notes/2026-11/extraction.md` lists the steps
+to switch Orkestra over.
 
 ## Development
 
 ```bash
 pnpm install
-pnpm verify   # fmt:check, check, lint, test
+pnpm verify   # fmt:check, check, lint, knip, test
 ```
 
 Node 24 or later. The packages run from source with Node's type stripping, so there is no

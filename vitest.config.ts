@@ -18,6 +18,7 @@ const env = {
 
 export default defineConfig({
   test: {
+    globalSetup: ["./test/support/run-tmpdir.ts"],
     // A unit test beside the code is pure and fast; a flow under test/ spawns processes and
     // installs nothing but runs real vitest, so it gets a timeout of its own.
     projects: [
