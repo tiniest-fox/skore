@@ -44,6 +44,10 @@ importers:
       '@orkatest/vitest':
         specifier: workspace:*
         version: link:../vitest
+    devDependencies:
+      esbuild:
+        specifier: 0.28.1
+        version: 0.28.1
 
   packages/core: {}
 

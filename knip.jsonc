@@ -18,8 +18,8 @@
       "project": ["src/**/*.ts"],
     },
     "packages/cli": {
-      "entry": ["bin/orkatest.js", "src/main.ts", "src/**/*.test.ts"],
-      "project": ["src/**/*.ts", "bin/*.js"],
+      "entry": ["bin/orkatest.js", "build.ts", "test-packed.ts", "src/main.ts", "src/**/*.test.ts"],
+      "project": ["src/**/*.ts", "bin/*.js", "*.ts"],
     },
   },
   // Every package exports `./*`, so every source file is an entry; check their exports too.

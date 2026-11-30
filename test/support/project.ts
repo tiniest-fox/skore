@@ -17,7 +17,11 @@ import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
 export const REPO = fileURLToPath(new URL("../..", import.meta.url))
-const CLI = join(REPO, "packages", "cli", "bin", "orkatest.js")
+/**
+ * The CLI the flows run: the source, or the published package's where
+ * `ORKATEST_TEST_CLI` names it (`pnpm test:packed`).
+ */
+const CLI = process.env["ORKATEST_TEST_CLI"] ?? join(REPO, "packages", "cli", "bin", "orkatest.js")
 
 /**
  * `dir`'s `node_modules` as a real directory holding a link to each entry of this

@@ -64,7 +64,9 @@ type VitestNode = typeof VitestNodeModule
 type TestStage = Stage
 
 /** The setup file that claims each test file for the recording hook. */
-const SETUP = fileURLToPath(new URL("./setup.ts", import.meta.url))
+const SETUP = fileURLToPath(
+  new URL(import.meta.url.endsWith(".mjs") ? "./setup.mjs" : "./setup.ts", import.meta.url),
+)
 
 const ROOT = process.cwd()
 

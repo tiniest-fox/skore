@@ -1,4 +1,5 @@
-# Runs the whole check chain on a clean machine: `pnpm verify`. Every test file runs on
+# Runs the whole check chain on a clean machine: `pnpm verify`, then the flow tests against
+# the packed package. Every test file runs on
 # every run; nothing is skipped on an earlier pass.
 #
 # Nothing here needs a secret.
@@ -38,6 +39,9 @@ jobs:
         run: ls -A "${TMPDIR:-/tmp}" | sort > "$RUNNER_TEMP/tmp-before"
 
       - run: pnpm verify
+
+      # The flows again, against the package as npm installs it.
+      - run: pnpm test:packed
 
       # Kept there on purpose, and so not a leak: `node-compile-cache`, Node's own, which
       # vitest and knip turn on; and `pnpm-dir-locks-<uid>`, where pnpm itself keeps locks.

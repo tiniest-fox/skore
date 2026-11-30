@@ -21,6 +21,6 @@
     "moduleResolution": "bundler",
     "types": ["node"]
   },
-  "include": ["packages/*/src", "test", "vitest.config.ts"],
+  "include": ["packages/*/src", "packages/cli/*.ts", "test", "vitest.config.ts"],
   "exclude": ["test/fixtures"]
 }

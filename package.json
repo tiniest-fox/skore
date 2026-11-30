@@ -5,6 +5,7 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
+    "build": "pnpm --filter orkatest build",
     "check": "tsc --noEmit",
     "lint": "oxlint --type-aware --deny-warnings --tsconfig tsconfig.json packages test",
     "lint:fix": "oxlint --type-aware --tsconfig tsconfig.json --fix packages test",
@@ -12,6 +13,7 @@
     "fmt:check": "oxfmt --check .",
     "knip": "knip --no-config-hints",
     "test": "vitest run",
+    "test:packed": "pnpm build && node packages/cli/test-packed.ts",
     "verify": "pnpm fmt:check && pnpm check && pnpm lint && pnpm knip && pnpm test"
   },
   "devDependencies": {

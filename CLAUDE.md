@@ -7,7 +7,8 @@ same code. `README.md` says what it does; read it first.
 ## Before you finish
 
 **`pnpm verify` must pass with zero warnings.** It is `fmt:check → check → lint → knip →
-test`. Nothing is complete until it has been run — not paraphrased, not assumed.
+test`. Nothing is complete until it has been run — not paraphrased, not assumed. A change
+to a path, an import of a dependency, or `build.ts` also runs `pnpm test:packed`.
 
 **Never change `../orkestra` from here.** A change Orkestra needs is its own piece of work
 in that repository.
@@ -26,9 +27,12 @@ import there breaks every run. oxlint enforces this, as it enforces that
 `packages/core/src/recording/` touches neither the file system nor child processes. A new
 directory inherits none of those rules: add its own to `.oxlintrc.json`.
 
-**The packages run from source with Node's type stripping.** Imports name `.ts` files,
-and only erasable TypeScript works, which `erasableSyntaxOnly` checks. No build step
-runs in development.
+**The packages run from source with Node's type stripping; npm gets a bundle.** Imports
+name `.ts` files, and only erasable TypeScript works, which `erasableSyntaxOnly` checks.
+`packages/cli/build.ts` bundles every file a run hands to another process into
+`packages/cli/dist/`. A new such file needs an entry there, and a path chosen by
+`import.meta.url`'s extension, as `packages/core/src/paths.ts` does: from a bundle, a
+`.ts` path is a file the package does not ship. `pnpm test:packed` is what catches it.
 
 **Raise `RECORDING_FORMAT` (`packages/core/src/recording/types.ts`) whenever the hook
 starts accepting something it used to doubt.** A print is trusted on any tree, so a print

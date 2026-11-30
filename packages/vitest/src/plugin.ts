@@ -9,7 +9,12 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import type { HookProfile, Outcome, RunnerPlugin, Stage } from "@orkatest/core/plugin"
 
-const STAGE = fileURLToPath(new URL("./vitest-stage.ts", import.meta.url))
+const STAGE = fileURLToPath(
+  new URL(
+    import.meta.url.endsWith(".mjs") ? "./vitest-stage.mjs" : "./vitest-stage.ts",
+    import.meta.url,
+  ),
+)
 
 /** Whether a stage's text is vitest's own command. */
 export const isVitest = (text: string): boolean => /^vitest(\s|$)/.test(text)

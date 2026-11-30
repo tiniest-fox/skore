@@ -4,6 +4,10 @@ orkatest wraps a test command and skips every test file it has already proven. I
 extracted from Orkestra's check caching so it can run without Orkestra.
 
 ```bash
+pnpm add -D orkatest            # Node 24 or later; vitest 4 or 5 for the vitest plugin
+```
+
+```bash
 orkatest -- vitest run          # one command, as words after --
 orkatest 'pnpm test'            # a pnpm script, resolved into its stages
 orkatest 'pnpm lint' 'pnpm test'
@@ -99,6 +103,9 @@ Linux runner.
 
 ## Packages
 
+npm has one package, `orkatest`, with no dependencies: a bundle of the three workspace
+packages below. In this repository they are kept apart:
+
 | Package            | Contents                                                                                                                                    |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
 | `@orkatest/core`   | the recording hook, prints, the store, keys, the tree hash, sessions, and the plugin interfaces. No runtime dependencies.                   |
@@ -130,3 +137,10 @@ pnpm verify   # fmt:check, check, lint, knip, test
 
 Node 24 or later. The packages run from source with Node's type stripping, so there is no
 build step for development.
+
+`pnpm build` bundles the published package into `packages/cli/dist/`, and `pnpm
+test:packed` packs it, installs it into a project of its own, and runs the flow tests
+against that install. CI runs both.
+
+To release, raise the version in `packages/cli/package.json`, commit, and push a tag
+`v<version>`. The `release` workflow runs the checks again and publishes to npm.

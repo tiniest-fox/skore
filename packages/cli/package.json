@@ -1,6 +1,7 @@
 {
   "name": "orkatest",
   "version": "0.1.0",
+  "private": true,
   "description": "Wrap a test command, and skip every test file already proven.",
   "license": "MIT",
   "bin": {
@@ -13,8 +14,17 @@
       "default": "./src/*.ts"
     }
   },
+  "scripts": {
+    "build": "node build.ts"
+  },
   "dependencies": {
     "@orkatest/core": "workspace:*",
     "@orkatest/vitest": "workspace:*"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.1"
+  },
+  "engines": {
+    "node": ">=24"
   }
 }
