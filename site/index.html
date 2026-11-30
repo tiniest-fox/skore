@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>skore — skip every test file you have already proven</title>
+    <meta
+      name="description"
+      content="skore wraps a test command and skips every test file it has already proven."
+    />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>skore</h1>
+        <p class="pitch">
+          skore wraps a test command and skips every test file it has already proven.
+        </p>
+        <p>
+          A test file that passed on this exact tree is skipped. So is one whose recorded inputs
+          have not changed since it last passed, on any tree: the files it read, the functions it
+          called, the processes it started. Everything else runs.
+        </p>
+      </header>
+
+      <section>
+        <h2>Install</h2>
+        <pre><code>pnpm add -D @tiniestfox/skore</code></pre>
+        <p>Node 24 or later. The vitest plugin needs vitest 4 or 5.</p>
+      </section>
+
+      <section>
+        <h2>Use</h2>
+        <pre><code>skore 'pnpm test'</code></pre>
+        <p>Run it from the root of the checkout. The first run records; later runs skip.</p>
+        <pre><code>✓ pnpm test — test files: 1 ran, 2 already proven (2 by print)</code></pre>
+        <p>Add <code>--explain</code> to see why each test file that ran had to.</p>
+      </section>
+
+      <nav>
+        <a href="https://github.com/tiniest-fox/skore">GitHub</a>
+        <a href="https://www.npmjs.com/package/@tiniestfox/skore">npm</a>
+        <a href="https://github.com/tiniest-fox/skore#readme">README</a>
+      </nav>
+    </main>
+  </body>
+</html>

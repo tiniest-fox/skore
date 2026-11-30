@@ -147,3 +147,31 @@ against that install. CI runs both.
 To release, raise the version in `packages/cli/package.json`, commit, and push a tag
 `v<version>`. The `release` workflow runs the checks again and stages the version on npm.
 It goes live once a maintainer approves it: `npm stage list`, then `npm stage approve <id>`.
+
+## Site
+
+`site/` is the one-page site at https://skore.tiniestfox.com: plain HTML and CSS, outside
+the pnpm workspace, with no build step. `site/Dockerfile` serves it with nginx. It builds
+from the repository root, so `.git` is in the context, and writes the commit it was built
+from to `/health` as `{"commit":"<sha>"}`. Where the context has no usable `.git`, as in a
+git worktree, the commit is `unknown`.
+
+```bash
+docker build -f site/Dockerfile -t skore-site . && docker run --rm -p 8080:80 skore-site
+```
+
+Dokploy builds and serves it, set up once by hand:
+
+1. Create an application from the GitHub repository `tiniest-fox/skore`, branch `main`.
+2. Set the build type to Dockerfile, the Dockerfile path to `site/Dockerfile`, and the
+   Docker context path to `.`.
+3. Turn on automatic deploy, so every push to `main` deploys, whatever it changed.
+4. Add the domain `skore.tiniestfox.com` on container port 80, with HTTPS.
+5. Point a DNS record for `skore.tiniestfox.com` at the Dokploy server.
+
+Under Orkestra, two conditions follow a merge:
+
+| Condition   | Script                          | Met once                                                              |
+| ----------- | ------------------------------- | --------------------------------------------------------------------- |
+| `deployed`  | `.orkestra/deploy.sh`           | the commit the site's `/health` reports contains the merge            |
+| `published` | `.orkestra/checks/published.sh` | the merge is in the release tag of the version npm serves as `latest` |
