@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/oxfmt/configuration_schema.json",
-  "ignorePatterns": ["test/fixtures/**", "**/dist/**"],
+  "ignorePatterns": ["test/fixtures/**", "**/dist/**", ".atelier/**", ".claude/skills/**"],
   "printWidth": 100,
   "semi": false,
   "singleQuote": false,
