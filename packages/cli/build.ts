@@ -12,7 +12,7 @@
 //
 // vitest and esbuild stay out: both are the project's own, found from its root at run time.
 
-import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { build } from "esbuild"
@@ -41,7 +41,7 @@ const MANIFEST = {
   homepage: "https://github.com/tiniest-fox/orkatest#readme",
   keywords: ["vitest", "test", "cache", "skip", "ci"],
   type: "module",
-  bin: { orkatest: "./orkatest.mjs" },
+  bin: { orkatest: "orkatest.mjs" },
   files: ["*.mjs"],
   engines: field("engines"),
   // The vitest plugin runs the project's own vitest; a project without one still runs
@@ -70,7 +70,8 @@ await build({
 })
 
 const cli = join(OUT, "orkatest.mjs")
-writeFileSync(cli, `#!/usr/bin/env node\n${readFileSync(cli, "utf8")}`, { mode: 0o755 })
+writeFileSync(cli, `#!/usr/bin/env node\n${readFileSync(cli, "utf8")}`)
+chmodSync(cli, 0o755)
 writeFileSync(join(OUT, "package.json"), `${JSON.stringify(MANIFEST, undefined, 2)}\n`)
 copyFileSync(join(ROOT, "README.md"), join(OUT, "README.md"))
 copyFileSync(join(ROOT, "LICENSE"), join(OUT, "LICENSE"))

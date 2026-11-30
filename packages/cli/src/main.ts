@@ -122,12 +122,10 @@ const main = async (args: readonly string[]): Promise<number> => {
   return code
 }
 
-/** Run only where Node started this file, so a test can import `parse` without running anything. */
-if (/[\\/](main\.ts|orkatest\.(js|mjs))$/.test(process.argv[1] ?? "")) {
-  const code = await main(process.argv.slice(2)).catch((error: unknown) => {
-    if (!(error instanceof Refused)) throw error
-    console.error(`orkatest: ${error.message}`)
-    return 2
-  })
-  process.exitCode = code
-}
+// The CLI's entry, from `bin/orkatest.js` or as the bundle npm links, often through a
+// symlink; nothing else imports it.
+process.exitCode = await main(process.argv.slice(2)).catch((error: unknown) => {
+  if (!(error instanceof Refused)) throw error
+  console.error(`orkatest: ${error.message}`)
+  return 2
+})
