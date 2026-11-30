@@ -1,5 +1,5 @@
 // logic: what a runner plugin tells the recording hook about its runner, as JSON in
-// `ORKATEST_RECORDING_PROFILES`. Plugins describe their runner as data so the hook stays
+// `SKORE_RECORDING_PROFILES`. Plugins describe their runner as data so the hook stays
 // one file with no plugin code in it; the hook loads into every process, and a plugin's
 // code would load with it.
 //

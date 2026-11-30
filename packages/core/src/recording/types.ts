@@ -1,7 +1,7 @@
 // types: what the recording hook writes while a test runner runs, and what the store
 // keeps of it — a print of each test file it recorded surely.
 //
-// The hook writes JSON into the directory `ORKATEST_RECORDING_DIR` names, and the store
+// The hook writes JSON into the directory `SKORE_RECORDING_DIR` names, and the store
 // reads it back with the decoders in `decode.ts`. A field one side adds and the other does
 // not know is a file that fails to decode, which the store reads as unsure.
 //

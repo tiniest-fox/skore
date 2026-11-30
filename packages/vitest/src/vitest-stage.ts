@@ -1,8 +1,8 @@
 // A vitest stage, run in a process of its own so the recording hook can load into it: the
 // runner plugin starts this file with the session's environment, `NODE_OPTIONS` included,
 // and the hook takes this process for vitest's runner by its name (see `profile` in
-// `plugin.ts`). It reads the stage from `ORKATEST_STAGE` and writes how it ended, as JSON,
-// to `ORKATEST_STAGE_RESULT`.
+// `plugin.ts`). It reads the stage from `SKORE_STAGE` and writes how it ended, as JSON,
+// to `SKORE_STAGE_RESULT`.
 //
 // It runs vitest through its Node API, from the package's own install, in the package's
 // directory, with no printing reporter of vitest's unless the words name one:
@@ -13,9 +13,9 @@
 // - **A failure is reported from vitest's structured errors** (`report.ts`).
 // - **What reaches this process's stdout and stderr while it runs is held back**, and
 //   printed only under a failure's report, trimmed and cut in the middle.
-// - **Proven files are not run again.** The files `ORKATEST_UNITS_PROVEN` names are left out
+// - **Proven files are not run again.** The files `SKORE_UNITS_PROVEN` names are left out
 //   of the suite before it runs.
-// - **Each passing file is recorded** in `ORKATEST_UNITS_OUT` as that file finishes, one path
+// - **Each passing file is recorded** in `SKORE_UNITS_OUT` as that file finishes, one path
 //   a line, whole line and newline in one write — so a run that fails or is killed still
 //   keeps what it proved.
 // - **Where the run records, the setup file is listed with no project config.** This puts
@@ -35,9 +35,9 @@ import { createRequire } from "node:module"
 import { join, relative, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { stripVTControlCharacters } from "node:util"
-import { cutMiddle, trimmedOutput } from "@orkatest/core/output"
-import type { Outcome, Stage } from "@orkatest/core/plugin"
-import { branchBase, holdsTree } from "@orkatest/core/tree"
+import { cutMiddle, trimmedOutput } from "@skore/core/output"
+import type { Outcome, Stage } from "@skore/core/plugin"
+import { branchBase, holdsTree } from "@skore/core/tree"
 import type { UserConsoleLog } from "vitest"
 import type * as VitestNodeModule from "vitest/node"
 import type {
@@ -87,9 +87,9 @@ const linesOf = (name: string): ReadonlySet<string> => {
 }
 
 /** Of the files already proven, the ones only a print vouches for, from the root. */
-const printedFiles = (): ReadonlySet<string> => linesOf("ORKATEST_UNITS_PRINTED")
+const printedFiles = (): ReadonlySet<string> => linesOf("SKORE_UNITS_PRINTED")
 
-const provenFiles = (): ReadonlySet<string> => linesOf("ORKATEST_UNITS_PROVEN")
+const provenFiles = (): ReadonlySet<string> => linesOf("SKORE_UNITS_PROVEN")
 
 /** How a test stage chooses its files under `--related`: the tables, and what changed. */
 interface Related {
@@ -390,8 +390,8 @@ const runVitest = async (
   const { reporters, ...rest } = options
   const asked: unknown[] = [reporters, Reflect.get(rest, "reporter")].flat()
   Reflect.deleteProperty(rest, "reporter")
-  const out = variable("ORKATEST_UNITS_OUT")
-  const recording = variable("ORKATEST_RECORDING_DIR") === undefined ? undefined : SETUP
+  const out = variable("SKORE_UNITS_OUT")
+  const recording = variable("SKORE_RECORDING_DIR") === undefined ? undefined : SETUP
   const failures = failureReporter(stage)
   process.chdir(stage.dir)
   process.exitCode = 0
@@ -466,7 +466,7 @@ const runStage = async (
   }
 }
 
-/** What the runner plugin hands this process, from `ORKATEST_STAGE`. */
+/** What the runner plugin hands this process, from `SKORE_STAGE`. */
 interface Asked {
   readonly stage: TestStage
   readonly related?: Readonly<Partial<Record<"since" | "base" | "select", string>>>
@@ -476,9 +476,9 @@ const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
 
 const asked = (): Asked => {
-  const value: unknown = JSON.parse(variable("ORKATEST_STAGE") ?? "null")
+  const value: unknown = JSON.parse(variable("SKORE_STAGE") ?? "null")
   const stage: unknown = isRecord(value) ? value["stage"] : undefined
-  if (!isRecord(stage)) throw new Refused("ORKATEST_STAGE names no stage")
+  if (!isRecord(stage)) throw new Refused("SKORE_STAGE names no stage")
   const { command, dir, text, script } = stage
   if (
     typeof command !== "string" ||
@@ -486,7 +486,7 @@ const asked = (): Asked => {
     typeof text !== "string" ||
     typeof script !== "string"
   )
-    throw new Refused("ORKATEST_STAGE names no stage")
+    throw new Refused("SKORE_STAGE names no stage")
   const related: unknown = isRecord(value) ? value["related"] : undefined
   if (!isRecord(related)) return { stage: { command, dir, text, script } }
   const fields: Record<string, string> = {}
@@ -518,7 +518,7 @@ const outcome = await main().catch((error: unknown): Outcome => {
   if (!(error instanceof Refused)) throw error
   return { passed: false, text: `${error.message}\n` }
 })
-const result = variable("ORKATEST_STAGE_RESULT")
+const result = variable("SKORE_STAGE_RESULT")
 if (result !== undefined) writeFileSync(result, JSON.stringify(outcome))
 else write(outcome.text)
 // Left to drain, as vitest's own command line leaves, and out after a grace only where

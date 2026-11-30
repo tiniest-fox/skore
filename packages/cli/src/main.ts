@@ -1,17 +1,17 @@
-// orkatest: wrap a test command, and skip every test file already proven.
+// skore: wrap a test command, and skip every test file already proven.
 //
-//   orkatest [options] <command>…          each argument a command, run in order
-//   orkatest [options] -- <word>…          the words after `--` one command
-//   orkatest changed [--select <file>]     what `--related` counts as changed; runs nothing
+//   skore [options] <command>…          each argument a command, run in order
+//   skore [options] -- <word>…          the words after `--` one command
+//   skore changed [--select <file>]     what `--related` counts as changed; runs nothing
 //
 // Run it from the root of the checkout: every unit is named from the directory it starts in.
 
 import { existsSync } from "node:fs"
 import { join } from "node:path"
-import type { Related } from "@orkatest/core/plugin"
-import { openStore } from "@orkatest/core/store"
-import { branchBase, holdsTree, topLevel, workingTree } from "@orkatest/core/tree"
-import { changesOf, NO_SELECTION, selectionOf } from "@orkatest/vitest/related"
+import type { Related } from "@skore/core/plugin"
+import { openStore } from "@skore/core/store"
+import { branchBase, holdsTree, topLevel, workingTree } from "@skore/core/tree"
+import { changesOf, NO_SELECTION, selectionOf } from "@skore/vitest/related"
 import { type Parsed, parse, storeDir, USAGE, VALUED } from "./options.ts"
 import { PLUGINS, RESOLVERS } from "./plugins.ts"
 import { proofs } from "./proofs.ts"
@@ -45,7 +45,7 @@ const changed = async (root: string, parsed: Parsed): Promise<number> => {
   const from = since !== undefined && holdsTree(root, since) ? since : branchBase(root, base)
   const changes = await changesOf(root, selection, from)
   if (changes === undefined) {
-    console.error("orkatest: git could not say what changed")
+    console.error("skore: git could not say what changed")
     return 1
   }
   process.stdout.write(changes.changed.map((file) => `${file}\n`).join(""))
@@ -122,10 +122,10 @@ const main = async (args: readonly string[]): Promise<number> => {
   return code
 }
 
-// The CLI's entry, from `bin/orkatest.js` or as the bundle npm links, often through a
+// The CLI's entry, from `bin/skore.js` or as the bundle npm links, often through a
 // symlink; nothing else imports it.
 process.exitCode = await main(process.argv.slice(2)).catch((error: unknown) => {
   if (!(error instanceof Refused)) throw error
-  console.error(`orkatest: ${error.message}`)
+  console.error(`skore: ${error.message}`)
   return 2
 })

@@ -1,4 +1,4 @@
-// `orkatest proofs publish | read | fetch <command>…`: a checkout's unit proofs and prints,
+// `skore proofs publish | read | fetch <command>…`: a checkout's unit proofs and prints,
 // carried to another machine through `origin`. The command is the run's, as it is written
 // there, so the records are the ones its stages are kept under.
 //
@@ -6,8 +6,8 @@
 // that runs the suite runs everything — the safe default. To let CI skip what a laptop
 // already proved, publish the records with the commit and fetch them on CI before the run:
 //
-//   orkatest proofs publish 'pnpm test'                       after the commit, nothing uncommitted
-//   orkatest proofs fetch [--prints-from <tree>] 'pnpm test'  on CI, then run it as usual
+//   skore proofs publish 'pnpm test'                       after the commit, nothing uncommitted
+//   skore proofs fetch [--prints-from <tree>] 'pnpm test'  on CI, then run it as usual
 //
 // The published text is one line per unit, `<label>\t<platform part>\t<unit>`, under
 // `refs/passes/<HEAD^{tree}>`, with the prints beside it under `prints/`. The commit's tree
@@ -22,10 +22,10 @@ import { execFileSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
-import { printKey, unitKey } from "@orkatest/core/keys"
-import { platformPart } from "@orkatest/core/machine"
-import { openStore, type PackedFile } from "@orkatest/core/store"
-import { git, gitSays, workingTree } from "@orkatest/core/tree"
+import { printKey, unitKey } from "@skore/core/keys"
+import { platformPart } from "@skore/core/machine"
+import { openStore, type PackedFile } from "@skore/core/store"
+import { git, gitSays, workingTree } from "@skore/core/tree"
 import { labelOf } from "./label.ts"
 import { parse, storeDir } from "./options.ts"
 import { PLUGINS, RESOLVERS } from "./plugins.ts"
@@ -54,7 +54,7 @@ const gitFed = (
 
 /** Run `use` with an index file no checkout reads. */
 const withScratchIndex = <A>(use: (env: Readonly<Record<string, string>>) => A): A => {
-  const dir = mkdtempSync(join(tmpdir(), "orkatest-proofs-"))
+  const dir = mkdtempSync(join(tmpdir(), "skore-proofs-"))
   try {
     return use({ GIT_INDEX_FILE: join(dir, "index") })
   } finally {
@@ -93,7 +93,7 @@ const publishTo = (
     )
     return git(cwd, ["write-tree"], env)
   })
-  const commit = git(cwd, ["commit-tree", holding, "-m", `orkatest proofs for ${tree}`])
+  const commit = git(cwd, ["commit-tree", holding, "-m", `skore proofs for ${tree}`])
   const ref = proofsRef(tree)
   git(cwd, ["update-ref", ref, commit])
   // Forced: a later publish of the same tree holds every unit the earlier one did.
@@ -213,7 +213,7 @@ export const proofs = (root: string, args: readonly string[]): Promise<number> =
 
   // Only `fetch` is left.
   return (async () => {
-    const hostDir = mkdtempSync(join(tmpdir(), "orkatest-host-prints-"))
+    const hostDir = mkdtempSync(join(tmpdir(), "skore-host-prints-"))
     try {
       const tree = from ?? head
       const text = readFrom(root, head, tree === head ? hostDir : undefined)

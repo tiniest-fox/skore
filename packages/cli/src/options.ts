@@ -1,14 +1,14 @@
 // The arguments of a run, and where its records are kept.
 
 import { join } from "node:path"
-import { ACROSS, type Across } from "@orkatest/core/machine"
-import { commonDir } from "@orkatest/core/tree"
+import { ACROSS, type Across } from "@skore/core/machine"
+import { commonDir } from "@skore/core/tree"
 import { Refused } from "./refused.ts"
 
-export const USAGE = `usage: orkatest [options] <command>…
-       orkatest [options] -- <word>…
-       orkatest changed [--select <file>] [--since-tree <tree>] [--base <commit>]
-       orkatest proofs publish|read|run …
+export const USAGE = `usage: skore [options] <command>…
+       skore [options] -- <word>…
+       skore changed [--select <file>] [--since-tree <tree>] [--base <commit>]
+       skore proofs publish|read|run …
 
 options:
   --label <name>         what units and prints are kept under (default: the stage's own)
@@ -25,7 +25,7 @@ options:
   --base <commit>        the commit the branch was cut from
   --parallel             start consecutive unclaimed stages together
   --keep-going           run every claimed stage after a failure
-  --store <dir>          where records are kept (default: <git common dir>/orkatest)`
+  --store <dir>          where records are kept (default: <git common dir>/skore)`
 
 /** What the arguments ask for. */
 export interface Parsed {
@@ -120,6 +120,6 @@ export const storeDir = (root: string, given: string | undefined): string => {
   if (given !== undefined) return given
   const common = commonDir(root)
   return common === undefined
-    ? join(root, "node_modules", ".cache", "orkatest")
-    : join(common, "orkatest")
+    ? join(root, "node_modules", ".cache", "skore")
+    : join(common, "skore")
 }

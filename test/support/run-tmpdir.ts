@@ -9,7 +9,7 @@
 // - the sweep at the start of every run, for a run that was killed outright.
 //
 // **The owner's process id is in the folder's name, never in a file.** When this suite runs
-// under orkatest, the recording hook records every file the runner reads as an input of
+// under skore, the recording hook records every file the runner reads as an input of
 // every test file, and a marker read back from a folder gone by the next run would fail
 // every print. It records no listing, removal or `kill` in the runner, which is all the
 // sweep does.
@@ -18,15 +18,15 @@ import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, writeFileSync
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-/** A run's folder: `okt` and the owner's pid in base 36, beside a marker. */
-const NAMED = /^okt([0-9a-z]+)$/
-const MARKER = ".orkatest-run"
+/** A run's folder: `skr` and the owner's pid in base 36, beside a marker. */
+const NAMED = /^skr([0-9a-z]+)$/
+const MARKER = ".skore-run"
 
 /**
  * The run's folder, for the processes it starts. A vitest a flow test starts inherits it
  * and works inside it rather than making one of its own there.
  */
-const OWNED = "ORKATEST_RUN_TMPDIR"
+const OWNED = "SKORE_RUN_TMPDIR"
 
 const alive = (pid: number): boolean => {
   try {
@@ -62,7 +62,7 @@ export const setup = (): (() => void) => {
   if (process.env[OWNED] === root) return () => undefined
   const before = { tmp: process.env["TMPDIR"], owned: process.env[OWNED] }
   sweep(root)
-  const dir = join(root, `okt${process.pid.toString(36)}`)
+  const dir = join(root, `skr${process.pid.toString(36)}`)
   mkdirSync(dir)
   writeFileSync(join(dir, MARKER), "")
   const remove = (): void => rmSync(dir, { recursive: true, force: true })

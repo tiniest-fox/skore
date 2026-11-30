@@ -13,11 +13,11 @@
 // stages in chain order, failing files in path order.
 
 import { relative } from "node:path"
-import { passKey } from "@orkatest/core/keys"
-import type { Across } from "@orkatest/core/machine"
-import type { Outcome, Related, RunnerPlugin, Stage } from "@orkatest/core/plugin"
-import { type Finished, type Session, startSession } from "@orkatest/core/session"
-import type { Store } from "@orkatest/core/store"
+import { passKey } from "@skore/core/keys"
+import type { Across } from "@skore/core/machine"
+import type { Outcome, Related, RunnerPlugin, Stage } from "@skore/core/plugin"
+import { type Finished, type Session, startSession } from "@skore/core/session"
+import type { Store } from "@skore/core/store"
 import { labelOf } from "./label.ts"
 import { runStatic } from "./static.ts"
 

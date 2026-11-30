@@ -56,7 +56,7 @@ export const topLevel = (cwd: string): string | undefined =>
  */
 export const workingTree = (cwd: string, ignoreGenerated = false): string => {
   const index = git(cwd, ["rev-parse", "--path-format=absolute", "--git-path", "index"])
-  const scratch = join(mkdtempSync(join(tmpdir(), "orkatest-index-")), "index")
+  const scratch = join(mkdtempSync(join(tmpdir(), "skore-index-")), "index")
   try {
     if (existsSync(index)) {
       copyFileSync(index, scratch)

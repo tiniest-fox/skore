@@ -1,6 +1,6 @@
 // A project of its own for a flow: a fresh directory whose `node_modules` links to this
 // checkout's, so its vitest and happy-dom are the ones this repository runs, and the
-// orkatest CLI run in it with a store of its own.
+// skore CLI run in it with a store of its own.
 
 import { spawnSync } from "node:child_process"
 import {
@@ -19,9 +19,9 @@ import { fileURLToPath } from "node:url"
 export const REPO = fileURLToPath(new URL("../..", import.meta.url))
 /**
  * The CLI the flows run: the source, or the published package's where
- * `ORKATEST_TEST_CLI` names it (`pnpm test:packed`).
+ * `SKORE_TEST_CLI` names it (`pnpm test:packed`).
  */
-const CLI = process.env["ORKATEST_TEST_CLI"] ?? join(REPO, "packages", "cli", "bin", "orkatest.js")
+const CLI = process.env["SKORE_TEST_CLI"] ?? join(REPO, "packages", "cli", "bin", "skore.js")
 
 /**
  * `dir`'s `node_modules` as a real directory holding a link to each entry of this
@@ -43,7 +43,7 @@ const git = (dir: string, ...args: readonly string[]): void => {
 
 /** A project holding `files`, in a repository of its own with them committed where `repo` is set. */
 export const project = (files: Readonly<Record<string, string>>, repo = false): string => {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), "orkatest-flow-")))
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "skore-flow-")))
   for (const [name, text] of Object.entries(files)) {
     mkdirSync(dirname(join(dir, name)), { recursive: true })
     writeFileSync(join(dir, name), text)
@@ -67,7 +67,7 @@ const ownEnv = (): NodeJS.ProcessEnv =>
   Object.fromEntries(
     Object.entries(process.env).filter(
       ([name]) =>
-        !name.startsWith("ORKESTRA_") && !name.startsWith("ORKATEST_") && name !== "NODE_OPTIONS",
+        !name.startsWith("ORKESTRA_") && !name.startsWith("SKORE_") && name !== "NODE_OPTIONS",
     ),
   )
 
@@ -78,7 +78,7 @@ export interface Ran {
 }
 
 /** The CLI run in `dir` with its store in `dir/.store`. */
-export const orkatest = (
+export const skore = (
   dir: string,
   args: readonly string[],
   env: Readonly<Record<string, string>> = {},

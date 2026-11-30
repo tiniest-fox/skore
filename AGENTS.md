@@ -1,1 +1,75 @@
-CLAUDE.md
+# CLAUDE.md
+
+skore wraps a test command and skips every test file it has already proven. It was
+extracted from Orkestra (`tiniest-fox/orkestra`), which still keeps its own copy of the
+same code. `README.md` says what it does; read it first.
+
+## Before you finish
+
+**`pnpm verify` must pass with zero warnings.** It is `fmt:check → check → lint → knip →
+test`. Nothing is complete until it has been run — not paraphrased, not assumed. A change
+to a path, an import of a dependency, or `build.ts` also runs `pnpm test:packed`.
+
+**Never change `../orkestra` from here.** A change Orkestra needs is its own piece of work
+in that repository.
+
+## The code
+
+| Package           | Where it runs                                                                                       |
+| ----------------- | --------------------------------------------------------------------------------------------------- |
+| `packages/core`   | the CLI process, except `src/hook/`, which runs inside every Node process of the project's test run |
+| `packages/vitest` | the CLI process, except `src/setup.ts` and `src/vitest-stage.ts`, which run in the project's vitest |
+| `packages/cli`    | the CLI process                                                                                     |
+
+**Code that runs inside the project's processes imports nothing of ours.** The hook and
+the vitest setup file load into a project whose `node_modules` has no `@skore/*`, so an
+import there breaks every run. oxlint enforces this, as it enforces that
+`packages/core/src/recording/` touches neither the file system nor child processes. A new
+directory inherits none of those rules: add its own to `.oxlintrc.json`.
+
+**The packages run from source with Node's type stripping; npm gets a bundle.** Imports
+name `.ts` files, and only erasable TypeScript works, which `erasableSyntaxOnly` checks.
+`packages/cli/build.ts` bundles every file a run hands to another process into
+`packages/cli/dist/`. A new such file needs an entry there, and a path chosen by
+`import.meta.url`'s extension, as `packages/core/src/paths.ts` does: from a bundle, a
+`.ts` path is a file the package does not ship. `pnpm test:packed` is what catches it.
+
+**Raise `RECORDING_FORMAT` (`packages/core/src/recording/types.ts`) whenever the hook
+starts accepting something it used to doubt.** A print is trusted on any tree, so a print
+made under a looser rule must never be read by a stricter one. Leaving out a file of
+skore's own does not count.
+
+**Changing how a label is built (`packages/cli/src/label.ts`) discards every record kept
+under the old labels.** Say so in the change.
+
+## Documents
+
+**The root is kept true; `notes/` is a snapshot.**
+
+|                   |                                                                             |                           |
+| ----------------- | --------------------------------------------------------------------------- | ------------------------- |
+| `README.md`       | what this is, its options, and its plugin shapes                            | **reference** — kept true |
+| `CLAUDE.md`       | this file: what to know before changing anything                            | **reference** — kept true |
+| `notes/todo/*`    | what we deferred, one file per entry, and the trigger that settles each one | **working** — a queue     |
+| `notes/YYYY-MM/*` | design work, and why it went the way it did                                 | **working** — frozen      |
+
+A dated note is never edited; read its status line rather than assuming it describes the
+code. Kept-true prose may cite a dated note, never a `todo/` entry, because an entry is
+deleted the day its work lands.
+
+## Rules mostly nothing checks for you
+
+**Build only what was asked, at the smallest size that works.**
+
+- A fix adjacent to the work is new work. Put it in `notes/todo/` with the trigger that
+  would settle it, and leave it.
+- **Stop and get explicit sign-off before adding** a dependency, a directory, a committed
+  script, a gate, a config file, or an abstraction nobody asked for.
+- **Change the thing, fix the sentence in the same change.** `README.md` and this file
+  describe what exists today.
+
+**Never weaken a rule to make code pass.** The lint config and the tsconfig flags are
+Orkestra's, and each exists because of a specific failure. If one seems wrong, say so and
+leave it in place.
+
+**Write American spelling** in code, prose and messages.

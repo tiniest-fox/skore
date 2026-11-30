@@ -33,7 +33,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
 
       # Every vitest run makes its temp folders in one directory of its own and removes it
-      # (`test/support/run-tmpdir.ts`). An entry the checks add here is a test, or orkatest
+      # (`test/support/run-tmpdir.ts`). An entry the checks add here is a test, or skore
       # itself, writing past `TMPDIR`.
       - name: List the temp directory
         run: ls -A "${TMPDIR:-/tmp}" | sort > "$RUNNER_TEMP/tmp-before"

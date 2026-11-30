@@ -1,11 +1,11 @@
-// The CLI run on a project of its own, as a person runs it: `orkatest 'pnpm test'`. These
+// The CLI run on a project of its own, as a person runs it: `skore 'pnpm test'`. These
 // cases are about how stages resolve, run and report, so most runs keep and read no records
 // (`PLAIN`); `prints.test.ts` has the skipping.
 
 import { writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
-import { lines, orkatest, project, type Ran } from "./support/project.ts"
+import { lines, skore, project, type Ran } from "./support/project.ts"
 
 /** A run that keeps no records and reads none. */
 const PLAIN = ["--no-prints", "--no-units", "--no-pass-cache"]
@@ -33,13 +33,13 @@ export default defineConfig({
   "setup.test.js": testFile("setup", 'expect(typeof document.createElement).toBe("function")'),
 }
 
-describe("orkatest, on a test stage", () => {
+describe("skore, on a test stage", () => {
   it("leaves out proven files and records passing ones, beside Orkestra's unit files", () => {
     const dir = project(PROJECT)
     writeFileSync(join(dir, "proven"), "proven.test.js\n")
     writeFileSync(join(dir, "out"), "")
 
-    const ran = orkatest(dir, ["--no-prints", "pnpm test"], {
+    const ran = skore(dir, ["--no-prints", "pnpm test"], {
       ORKESTRA_UNITS_PROVEN: join(dir, "proven"),
       ORKESTRA_UNITS_OUT: join(dir, "out"),
     })
@@ -67,7 +67,7 @@ test("setup", () => {
 })
 `,
     })
-    const ran = orkatest(dir, ["pnpm test passes setup"])
+    const ran = skore(dir, ["pnpm test passes setup"])
     expect({ status: ran.status, stdout: ran.stdout, stderr: ran.stderr }).toEqual({
       status: 0,
       stdout:
@@ -75,7 +75,7 @@ test("setup", () => {
       stderr: "",
     })
     // The setup file claimed each test file, so each has a print the next run skips on.
-    expect(orkatest(dir, ["--no-units", "pnpm test passes setup"]).stdout).toContain(
+    expect(skore(dir, ["--no-units", "pnpm test passes setup"]).stdout).toContain(
       "test files: 0 ran, 2 already proven",
     )
   })
@@ -114,10 +114,10 @@ test("passes", () => expect(1).toBe(1))
 `,
 }
 
-describe("orkatest, on a failing test stage", () => {
+describe("skore, on a failing test stage", () => {
   it("reports each failure from vitest's errors, capped, in path order, with its rerun", () => {
     const dir = project(FAILING)
-    const ran = orkatest(dir, [...PLAIN, "pnpm test"])
+    const ran = skore(dir, [...PLAIN, "pnpm test"])
 
     expect(ran.status).toBe(1)
     expect(ran.stdout).toBe(
@@ -173,7 +173,7 @@ describe("orkatest, on a failing test stage", () => {
     const proven = join(dir, "proven")
     writeFileSync(proven, "assertion.test.js\n")
 
-    const ran = orkatest(dir, [...PLAIN, "pnpm test passes assertion"], {
+    const ran = skore(dir, [...PLAIN, "pnpm test passes assertion"], {
       ORKESTRA_UNITS_PROVEN: proven,
     })
 
@@ -204,9 +204,9 @@ const CHILD: Record<string, string> = {
   "child-fails.test.js": childTest("fails", "expect(1).toBe(2)"),
 }
 
-describe("orkatest, on a test whose child writes past vitest's console capture", () => {
+describe("skore, on a test whose child writes past vitest's console capture", () => {
   const dir = project(CHILD)
-  const run = (filter: string): Ran => orkatest(dir, [...PLAIN, `pnpm test ${filter}`])
+  const run = (filter: string): Ran => skore(dir, [...PLAIN, `pnpm test ${filter}`])
 
   it("prints only the pass lines where the stage passes", () => {
     expect(run("child-passes")).toEqual({
@@ -266,11 +266,11 @@ const stagesIn = (
   dir: string,
   ...args: readonly string[]
 ): { status: number | null; out: string } => {
-  const ran = orkatest(dir, [...PLAIN, ...args])
+  const ran = skore(dir, [...PLAIN, ...args])
   return { status: ran.status, out: ran.stdout }
 }
 
-describe("orkatest, on a chain", () => {
+describe("skore, on a chain", () => {
   const dir = workspace()
 
   it("resolves a nested chain through --filter, and passes trailing words to its last part", () => {
@@ -322,7 +322,7 @@ describe("orkatest, on a chain", () => {
   }, 60_000)
 })
 
-describe("orkatest, on stages run together", () => {
+describe("skore, on stages run together", () => {
   const dir = workspace()
 
   it("starts consecutive static stages together under --parallel, reporting in chain order", () => {

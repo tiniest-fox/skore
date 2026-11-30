@@ -1,11 +1,11 @@
 {
-  "name": "orkatest-workspace",
+  "name": "skore-workspace",
   "version": "0.1.0",
   "private": true,
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "build": "pnpm --filter orkatest build",
+    "build": "pnpm --filter skore build",
     "check": "tsc --noEmit",
     "lint": "oxlint --type-aware --deny-warnings --tsconfig tsconfig.json packages test",
     "lint:fix": "oxlint --type-aware --tsconfig tsconfig.json --fix packages test",

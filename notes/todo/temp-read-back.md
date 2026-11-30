@@ -7,4 +7,4 @@ read is recorded as an input, and the next run's path is different. Orkestra's
 safe. A read of a path the same test wrote earlier could be left out of its inputs.
 
 **Trigger:** `--explain` names a temp-directory read as why a file ran, in a suite that
-uses orkatest. Settled by the hook leaving such reads out, with `RECORDING_FORMAT` raised.
+uses skore. Settled by the hook leaving such reads out, with `RECORDING_FORMAT` raised.

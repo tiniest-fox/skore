@@ -1,4 +1,4 @@
-# Publishes `orkatest` to npm when a tag `v<version>` is pushed, `<version>` being the one
+# Publishes `skore` to npm when a tag `v<version>` is pushed, `<version>` being the one
 # `packages/cli/package.json` names. It runs the whole chain first, and the flow tests
 # against the packed package, so what is published is what was tested.
 #

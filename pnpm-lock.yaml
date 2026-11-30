@@ -38,10 +38,10 @@ importers:
 
   packages/cli:
     dependencies:
-      '@orkatest/core':
+      '@skore/core':
         specifier: workspace:*
         version: link:../core
-      '@orkatest/vitest':
+      '@skore/vitest':
         specifier: workspace:*
         version: link:../vitest
     devDependencies:
@@ -53,7 +53,7 @@ importers:
 
   packages/vitest:
     dependencies:
-      '@orkatest/core':
+      '@skore/core':
         specifier: workspace:*
         version: link:../core
       yaml:

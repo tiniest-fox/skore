@@ -1,11 +1,11 @@
 {
-  "name": "orkatest",
+  "name": "skore",
   "version": "0.1.0",
   "private": true,
   "description": "Wrap a test command, and skip every test file already proven.",
   "license": "MIT",
   "bin": {
-    "orkatest": "./bin/orkatest.js"
+    "skore": "./bin/skore.js"
   },
   "type": "module",
   "exports": {
@@ -18,8 +18,8 @@
     "build": "node build.ts"
   },
   "dependencies": {
-    "@orkatest/core": "workspace:*",
-    "@orkatest/vitest": "workspace:*"
+    "@skore/core": "workspace:*",
+    "@skore/vitest": "workspace:*"
   },
   "devDependencies": {
     "esbuild": "0.28.1"

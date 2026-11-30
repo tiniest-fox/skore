@@ -1,16 +1,17 @@
-# orkatest
+# skore
 
-orkatest wraps a test command and skips every test file it has already proven. It was
-extracted from Orkestra's check caching so it can run without Orkestra.
+skore wraps a test command and skips every test file it has already proven. It was
+extracted from Orkestra's check caching so it can run without Orkestra: the score the
+orchestra plays from, and the score your work has already earned.
 
 ```bash
-pnpm add -D orkatest            # Node 24 or later; vitest 4 or 5 for the vitest plugin
+pnpm add -D skore            # Node 24 or later; vitest 4 or 5 for the vitest plugin
 ```
 
 ```bash
-orkatest -- vitest run          # one command, as words after --
-orkatest 'pnpm test'            # a pnpm script, resolved into its stages
-orkatest 'pnpm lint' 'pnpm test'
+skore -- vitest run          # one command, as words after --
+skore 'pnpm test'            # a pnpm script, resolved into its stages
+skore 'pnpm lint' 'pnpm test'
 ```
 
 Run it from the root of the checkout. The first run records; later runs skip.
@@ -74,7 +75,7 @@ print that names one.
 --select <file>        the project's reads: and held_back: tables, for --related
 --parallel             start consecutive unclaimed stages together
 --keep-going           run every claimed stage after a failure
---store <dir>          where records are kept (default: <git common dir>/orkatest)
+--store <dir>          where records are kept (default: <git common dir>/skore)
 ```
 
 Each claimed stage keeps its records under a **label**. By default the label is the plugin,
@@ -91,9 +92,9 @@ Records stay on the machine that made them. To let CI skip what a laptop proved,
 them with the commit and fetch them on CI before the run:
 
 ```bash
-orkatest proofs publish 'pnpm test'                         # after the commit
-orkatest proofs fetch --prints-from <head tree> 'pnpm test' # on CI
-orkatest 'pnpm test'
+skore proofs publish 'pnpm test'                         # after the commit
+skore proofs fetch --prints-from <head tree> 'pnpm test' # on CI
+skore 'pnpm test'
 ```
 
 Each `proofs` command takes the run's command, so it finds the records under the same
@@ -103,14 +104,14 @@ Linux runner.
 
 ## Packages
 
-npm has one package, `orkatest`, with no dependencies: a bundle of the three workspace
+npm has one package, `skore`, with no dependencies: a bundle of the three workspace
 packages below. In this repository they are kept apart:
 
-| Package            | Contents                                                                                                                                    |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@orkatest/core`   | the recording hook, prints, the store, keys, the tree hash, sessions, and the plugin interfaces. No runtime dependencies.                   |
-| `@orkatest/vitest` | the vitest runner plugin: its setup file, the process that runs vitest through its Node API, the failure report, and `--related` selection. |
-| `orkatest`         | the CLI: the pnpm resolver, unclaimed stages, the run loop, and `proofs`.                                                                   |
+| Package         | Contents                                                                                                                                    |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@skore/core`   | the recording hook, prints, the store, keys, the tree hash, sessions, and the plugin interfaces. No runtime dependencies.                   |
+| `@skore/vitest` | the vitest runner plugin: its setup file, the process that runs vitest through its Node API, the failure report, and `--related` selection. |
+| `skore`         | the CLI: the pnpm resolver, unclaimed stages, the run loop, and `proofs`.                                                                   |
 
 There are two kinds of plugin:
 
@@ -122,11 +123,12 @@ There are two kinds of plugin:
 
 ## With Orkestra
 
-orkatest is the stage runner, recording hook and unit proofs that Orkestra is moving out of
+skore is the stage runner, recording hook and unit proofs that Orkestra is moving out of
 its engine, so a project installs them and its lockfile pins them. It reads Orkestra's
 `ORKESTRA_PASSED_TREE`, `ORKESTRA_BASE_COMMIT`, `ORKESTRA_UNITS_PROVEN` and
 `ORKESTRA_UNITS_OUT` when they are set, so a check script can call it in place of the
-engine's runner. `notes/2026-11/orkestra-adopts-orkatest.md` lists the steps.
+engine's runner. `notes/2026-11/orkestra-adopts-orkatest.md` lists the steps; the notes
+written before the rename call skore by its working name, orkatest.
 
 ## Development
 

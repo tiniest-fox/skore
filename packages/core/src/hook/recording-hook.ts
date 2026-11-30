@@ -1,7 +1,7 @@
-// The recording hook: loaded into every Node process under an orkatest run that keeps
+// The recording hook: loaded into every Node process under an skore run that keeps
 // prints, through `NODE_OPTIONS=--import`, to write down what each test file depended on.
 //
-// **It runs inside the project's processes, not orkatest's**, under whatever Node the
+// **It runs inside the project's processes, not skore's**, under whatever Node the
 // project uses — pnpm, a linter, the test runner and every child a test spawns all load
 // it. So it imports only Node's built-ins and files of `recording/` that import nothing at
 // runtime. And it does nothing in a process that is not one of three:
@@ -55,26 +55,24 @@ const net = process.getBuiltinModule("node:net")
 const os = process.getBuiltinModule("node:os")
 const workerThreads = process.getBuiltinModule("node:worker_threads")
 
-const DIR = process.env["ORKATEST_RECORDING_DIR"]
-const SEALED = new Set((process.env["ORKATEST_RECORDING_SEALED"] ?? "").split(",").filter(Boolean))
+const DIR = process.env["SKORE_RECORDING_DIR"]
+const SEALED = new Set((process.env["SKORE_RECORDING_SEALED"] ?? "").split(",").filter(Boolean))
 
 /**
  * The tools a test vouches for, by handing this to the process that runs them: it reads
  * what each one read itself — a bundler's own account of its sources — so its spawn is
  * accepted with only its binary as an input. A read the test leaves out is a wrong skip.
  */
-const VOUCHED = new Set(
-  (process.env["ORKATEST_RECORDING_VOUCHED"] ?? "").split(",").filter(Boolean),
-)
+const VOUCHED = new Set((process.env["SKORE_RECORDING_VOUCHED"] ?? "").split(",").filter(Boolean))
 
 /** Set in a process a recorded one started: its family's log, and which spawn it is. */
-const FAMILY = process.env["ORKATEST_RECORDING_FAMILY"]
-const SPAWN = process.env["ORKATEST_RECORDING_SPAWN"]
+const FAMILY = process.env["SKORE_RECORDING_FAMILY"]
+const SPAWN = process.env["SKORE_RECORDING_SPAWN"]
 
 /** The directories the test had made when it started this process, which are its own too. */
 const inheritedTemps = (): string[] => {
   try {
-    const temps: unknown = JSON.parse(process.env["ORKATEST_RECORDING_TEMPS"] ?? "[]")
+    const temps: unknown = JSON.parse(process.env["SKORE_RECORDING_TEMPS"] ?? "[]")
     return Array.isArray(temps) ? temps.filter((t) => typeof t === "string") : []
   } catch {
     return []
@@ -86,7 +84,7 @@ const inheritedTemps = (): string[] => {
  * the runner and its workers, by their entry file, and what the runner reads only to hand
  * a worker. Handed to every child, so a runner a test starts is known too.
  */
-const PROFILES = profilesFrom(process.env["ORKATEST_RECORDING_PROFILES"])
+const PROFILES = profilesFrom(process.env["SKORE_RECORDING_PROFILES"])
 
 /** The runner's own process, which runs the suite, and a process its pool forked to run test files in. */
 const isRunner =
@@ -99,13 +97,13 @@ const isWorker = PROFILES.some((p) => p.worker.test(process.argv[1] ?? ""))
  * is handed, since the child may work somewhere else.
  */
 const ROOT =
-  isRunner || isWorker ? process.cwd() : (process.env["ORKATEST_RECORDING_ROOT"] ?? process.cwd())
+  isRunner || isWorker ? process.cwd() : (process.env["SKORE_RECORDING_ROOT"] ?? process.cwd())
 
 /** How a child is handed this hook, as `NODE_OPTIONS` names it. */
 const IMPORT = `--import=${import.meta.url}`
 
 /** Where `recorder.ts` finds this process's recorder. */
-const API = Symbol.for("orkatest.recording")
+const API = Symbol.for("skore.recording")
 
 // Taken before anything is patched: the hook's own reads must not record themselves.
 const readFileSync = fs.readFileSync
@@ -754,15 +752,15 @@ const handOn = (args: unknown[], at: number, node: boolean): string | undefined 
   const id = `${String(process.pid)}-${String(workerThreads.threadId)}-${String(spawns)}`
   const hooked = typeof base["NODE_OPTIONS"] === "string" ? base["NODE_OPTIONS"] : ""
   base["NODE_OPTIONS"] = hooked.includes(IMPORT) ? hooked : `${IMPORT} ${hooked}`.trim()
-  base["ORKATEST_RECORDING_FAMILY"] = log
-  base["ORKATEST_RECORDING_SPAWN"] = id
-  base["ORKATEST_RECORDING_TEMPS"] = JSON.stringify(recorder.temps)
-  base["ORKATEST_RECORDING_ROOT"] = ROOT
+  base["SKORE_RECORDING_FAMILY"] = log
+  base["SKORE_RECORDING_SPAWN"] = id
+  base["SKORE_RECORDING_TEMPS"] = JSON.stringify(recorder.temps)
+  base["SKORE_RECORDING_ROOT"] = ROOT
   // A run a test starts names its own sealed tools; a child the test runs has this one's.
-  base["ORKATEST_RECORDING_SEALED"] ??= [...SEALED].join(",")
-  base["ORKATEST_RECORDING_VOUCHED"] ??= [...VOUCHED].join(",")
-  const profiles = process.env["ORKATEST_RECORDING_PROFILES"]
-  if (profiles !== undefined) base["ORKATEST_RECORDING_PROFILES"] ??= profiles
+  base["SKORE_RECORDING_SEALED"] ??= [...SEALED].join(",")
+  base["SKORE_RECORDING_VOUCHED"] ??= [...VOUCHED].join(",")
+  const profiles = process.env["SKORE_RECORDING_PROFILES"]
+  if (profiles !== undefined) base["SKORE_RECORDING_PROFILES"] ??= profiles
   const replaced = { ...given, env: base }
   if (given === undefined || options === undefined) args.splice(at, 0, replaced)
   else args[at] = replaced
@@ -1334,7 +1332,7 @@ const compiled = (path: string): boolean => PROFILES.some((p) => p.compiled?.tes
  * run left.
  */
 const SESSION_FILES = new Set(
-  [process.env["ORKATEST_UNITS_PROVEN"], process.env["ORKATEST_UNITS_PRINTED"]].filter(
+  [process.env["SKORE_UNITS_PROVEN"], process.env["SKORE_UNITS_PRINTED"]].filter(
     (f) => f !== undefined,
   ),
 )
@@ -1369,7 +1367,7 @@ const evaluated = new Set<string>()
 /**
  * What `inspector.url()` answers in the runner where no inspector is open.
  */
-const INSPECTING = "ws://127.0.0.1:0/orkatest-recording"
+const INSPECTING = "ws://127.0.0.1:0/skore-recording"
 
 /**
  * vitest's workers handed every module with its source map inline, which is how a test's
@@ -1491,7 +1489,7 @@ const recordMember = (log: string): void => {
  * runs hands its processes its own copy beside the one they inherited, and a second copy
  * would take the first one's patched `fs` for the originals, recording its own log writes.
  */
-const LOADED = Symbol.for("orkatest.recording.loaded")
+const LOADED = Symbol.for("skore.recording.loaded")
 const first = !Reflect.has(globalThis, LOADED)
 Reflect.set(globalThis, LOADED, true)
 

@@ -7,7 +7,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
-import type { HookProfile, Outcome, RunnerPlugin, Stage } from "@orkatest/core/plugin"
+import type { HookProfile, Outcome, RunnerPlugin, Stage } from "@skore/core/plugin"
 
 const STAGE = fileURLToPath(
   new URL(
@@ -50,15 +50,15 @@ const outcomeOf = (text: string, code: number | null): Outcome => {
 
 const run = (stage: Stage, context: Parameters<RunnerPlugin["run"]>[1]): Promise<Outcome> =>
   new Promise((done) => {
-    const dir = mkdtempSync(join(tmpdir(), "orkatest-stage-"))
+    const dir = mkdtempSync(join(tmpdir(), "skore-stage-"))
     const result = join(dir, "result.json")
     const child = spawn(process.execPath, [STAGE], {
       cwd: context.root,
       env: {
         ...process.env,
         ...context.env,
-        ORKATEST_STAGE: JSON.stringify({ stage, related: context.related }),
-        ORKATEST_STAGE_RESULT: result,
+        SKORE_STAGE: JSON.stringify({ stage, related: context.related }),
+        SKORE_STAGE_RESULT: result,
       },
       stdio: ["ignore", "inherit", "inherit"],
     })

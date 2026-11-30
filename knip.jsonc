@@ -18,7 +18,7 @@
       "project": ["src/**/*.ts"],
     },
     "packages/cli": {
-      "entry": ["bin/orkatest.js", "build.ts", "test-packed.ts", "src/main.ts", "src/**/*.test.ts"],
+      "entry": ["bin/skore.js", "build.ts", "test-packed.ts", "src/main.ts", "src/**/*.test.ts"],
       "project": ["src/**/*.ts", "bin/*.js", "*.ts"],
     },
   },

@@ -5,7 +5,7 @@
 // Four bundles, one per file a run starts or loads into another process, each with every
 // module of ours and `yaml` inside it:
 //
-// - `orkatest.mjs`, the CLI;
+// - `skore.mjs`, the CLI;
 // - `recording-hook.mjs`, which `NODE_OPTIONS=--import` loads into the project's processes;
 // - `vitest-stage.mjs`, the process that runs the project's vitest through its Node API;
 // - `setup.mjs`, the setup file vitest loads into each worker.
@@ -22,7 +22,7 @@ const ROOT = join(HERE, "..", "..")
 const OUT = join(HERE, "dist")
 
 const ENTRIES = {
-  orkatest: join(HERE, "src", "main.ts"),
+  skore: join(HERE, "src", "main.ts"),
   "recording-hook": join(ROOT, "packages", "core", "src", "hook", "recording-hook.ts"),
   "vitest-stage": join(ROOT, "packages", "vitest", "src", "vitest-stage.ts"),
   setup: join(ROOT, "packages", "vitest", "src", "setup.ts"),
@@ -33,15 +33,15 @@ const field = (name: string): unknown =>
   typeof source === "object" && source !== null ? Reflect.get(source, name) : undefined
 
 const MANIFEST = {
-  name: "orkatest",
+  name: "skore",
   version: field("version"),
   description: field("description"),
   license: "MIT",
-  repository: { type: "git", url: "git+https://github.com/tiniest-fox/orkatest.git" },
-  homepage: "https://github.com/tiniest-fox/orkatest#readme",
+  repository: { type: "git", url: "git+https://github.com/tiniest-fox/skore.git" },
+  homepage: "https://github.com/tiniest-fox/skore#readme",
   keywords: ["vitest", "test", "cache", "skip", "ci"],
   type: "module",
-  bin: { orkatest: "orkatest.mjs" },
+  bin: { skore: "skore.mjs" },
   files: ["*.mjs"],
   engines: field("engines"),
   // The vitest plugin runs the project's own vitest; a project without one still runs
@@ -64,12 +64,12 @@ await build({
   external: ["vitest", "vitest/*", "esbuild"],
   // `yaml` is bundled from its CommonJS build, which `require`s Node's built-ins.
   banner: {
-    js: 'import { createRequire as __orkatestRequire } from "node:module"; const require = __orkatestRequire(import.meta.url);',
+    js: 'import { createRequire as __skoreRequire } from "node:module"; const require = __skoreRequire(import.meta.url);',
   },
   logLevel: "warning",
 })
 
-const cli = join(OUT, "orkatest.mjs")
+const cli = join(OUT, "skore.mjs")
 writeFileSync(cli, `#!/usr/bin/env node\n${readFileSync(cli, "utf8")}`)
 chmodSync(cli, 0o755)
 writeFileSync(join(OUT, "package.json"), `${JSON.stringify(MANIFEST, undefined, 2)}\n`)

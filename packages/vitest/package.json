@@ -1,7 +1,7 @@
 {
-  "name": "@orkatest/vitest",
+  "name": "@skore/vitest",
   "version": "0.1.0",
-  "description": "The orkatest runner plugin for vitest.",
+  "description": "The skore runner plugin for vitest.",
   "license": "MIT",
   "type": "module",
   "exports": {
@@ -11,7 +11,7 @@
     }
   },
   "dependencies": {
-    "@orkatest/core": "workspace:*",
+    "@skore/core": "workspace:*",
     "yaml": "^2.9.0"
   },
   "devDependencies": {

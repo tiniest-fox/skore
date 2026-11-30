@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process"
 import { readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
-import { orkatest, project } from "./support/project.ts"
+import { skore, project } from "./support/project.ts"
 
 const FILES: Record<string, string> = {
   "package.json": `${JSON.stringify({
@@ -41,10 +41,10 @@ const edit = (dir: string, file: string, from: string, to: string): void => {
   writeFileSync(path, readFileSync(path, "utf8").replace(from, to))
 }
 
-describe("orkatest, skipping test files", () => {
+describe("skore, skipping test files", () => {
   it("skips every file on the tree it passed on, then each file whose print holds", () => {
     const dir = project(FILES, true)
-    const run = (...args: readonly string[]) => orkatest(dir, [...args, "--", "vitest", "run"])
+    const run = (...args: readonly string[]) => skore(dir, [...args, "--", "vitest", "run"])
 
     expect(counts(run().stdout)).toBe("3 ran, 0 already proven")
     expect(counts(run().stdout)).toBe("0 ran, 3 already proven")
@@ -65,7 +65,7 @@ describe("orkatest, skipping test files", () => {
   it("uses no print that leans on an assumption where CI is set", () => {
     const dir = project(FILES, true)
     const run = (env: Record<string, string> = {}) =>
-      orkatest(dir, ["--no-units", "--", "vitest", "run"], env)
+      skore(dir, ["--no-units", "--", "vitest", "run"], env)
     expect(counts(run().stdout)).toBe("3 ran, 0 already proven")
     // vitest is installed by pnpm, so every print stands its files on the lockfile.
     const key = readdirSync(join(dir, ".store", "prints")).find((n) => n !== "texts") ?? ""
@@ -78,28 +78,26 @@ describe("orkatest, skipping test files", () => {
   })
 })
 
-describe("orkatest, keeping each configuration's records apart", () => {
+describe("skore, keeping each configuration's records apart", () => {
   it("proves a file only for the configuration it ran under, unless a label joins them", () => {
     const dir = project(
       { ...FILES, "other.config.js": `export default { test: { include: ["a.test.js"] } }\n` },
       true,
     )
     const run = (...words: readonly string[]) =>
-      counts(orkatest(dir, ["--no-prints", "--", "vitest", "run", ...words]).stdout)
+      counts(skore(dir, ["--no-prints", "--", "vitest", "run", ...words]).stdout)
     expect(run()).toBe("3 ran, 0 already proven")
     expect(run("-c", "other.config.js")).toBe("1 ran, 0 already proven")
     // A reporter changes how a run reports, never what a file does.
     expect(run("--reporter", "dot")).toBe("0 ran, 3 already proven")
     const labelled = (...words: readonly string[]) =>
-      counts(
-        orkatest(dir, ["--no-prints", "--label", "all", "--", "vitest", "run", ...words]).stdout,
-      )
+      counts(skore(dir, ["--no-prints", "--label", "all", "--", "vitest", "run", ...words]).stdout)
     expect(labelled()).toBe("3 ran, 0 already proven")
     expect(labelled("-c", "other.config.js")).toBe("0 ran, 1 already proven")
   })
 })
 
-describe("orkatest --explain", () => {
+describe("skore --explain", () => {
   it("says why each test file ran, and why one keeps no print", () => {
     const dir = project(
       {
@@ -111,7 +109,7 @@ test("d", () => writeFileSync("out.txt", "x"))
       },
       true,
     )
-    const run = () => orkatest(dir, ["--no-units", "--explain", "--", "vitest", "run"]).stdout
+    const run = () => skore(dir, ["--no-units", "--explain", "--", "vitest", "run"]).stdout
     expect(run()).toContain(
       [
         "Why each test file ran:",
@@ -134,10 +132,10 @@ test("d", () => writeFileSync("out.txt", "x"))
   })
 })
 
-describe("orkatest, skipping an unclaimed stage", () => {
+describe("skore, skipping an unclaimed stage", () => {
   it("skips a stage on the tree it passed on, and runs it once the tree moves", () => {
     const dir = project(FILES, true)
-    const run = () => orkatest(dir, ["--no-prints", "pnpm lint"]).stdout
+    const run = () => skore(dir, ["--no-prints", "pnpm lint"]).stdout
     expect(run()).toBe("✓ pnpm lint\n")
     expect(run()).toBe("✓ pnpm lint — passed on this tree before\n")
     edit(dir, "b.js", "2", "3")
@@ -145,10 +143,10 @@ describe("orkatest, skipping an unclaimed stage", () => {
   })
 })
 
-describe("orkatest --related", () => {
+describe("skore --related", () => {
   it("runs only the test files related to what changed since the last pass here", () => {
     const dir = project(FILES, true)
-    const run = () => orkatest(dir, ["--no-prints", "--no-units", "--related", "pnpm test"])
+    const run = () => skore(dir, ["--no-prints", "--no-units", "--related", "pnpm test"])
     // No pass here yet, and the branch began at its only commit: nothing changed.
     expect(run().stdout).toBe("✓ pnpm test — no test file selected\n")
     edit(dir, "b.js", "2", "3")
@@ -162,7 +160,7 @@ describe("orkatest --related", () => {
     const dir = project(FILES, true)
     edit(dir, "a.js", "1", "2")
     writeFileSync(join(dir, "new.js"), "\n")
-    const ran = orkatest(dir, ["changed"])
+    const ran = skore(dir, ["changed"])
     expect({ status: ran.status, stdout: ran.stdout }).toEqual({
       status: 0,
       stdout: "a.js\nnew.js\n",
@@ -211,10 +209,10 @@ test("it", () => {
   ...Object.fromEntries(Object.entries(INPUTS).map(([name, input]) => [`src/${name}`, input.text])),
 }
 
-describe("orkatest, a page test's print", () => {
+describe("skore, a page test's print", () => {
   it("holds on a tree that differs by one README line, and on none where an import changed", () => {
     const dir = project(PAGE, true)
-    const run = () => counts(orkatest(dir, ["--no-units", "pnpm test"]).stdout)
+    const run = () => counts(skore(dir, ["--no-units", "pnpm test"]).stdout)
     expect(run()).toBe("1 ran, 0 already proven")
     writeFileSync(join(dir, "README.md"), "# fixture\none unrelated line\n")
     expect(run()).toBe("0 ran, 1 already proven (1 by print)")

@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-orkatest wraps a test command and skips every test file it has already proven. It was
+skore wraps a test command and skips every test file it has already proven. It was
 extracted from Orkestra (`tiniest-fox/orkestra`), which still keeps its own copy of the
 same code. `README.md` says what it does; read it first.
 
@@ -22,7 +22,7 @@ in that repository.
 | `packages/cli`    | the CLI process                                                                                     |
 
 **Code that runs inside the project's processes imports nothing of ours.** The hook and
-the vitest setup file load into a project whose `node_modules` has no `@orkatest/*`, so an
+the vitest setup file load into a project whose `node_modules` has no `@skore/*`, so an
 import there breaks every run. oxlint enforces this, as it enforces that
 `packages/core/src/recording/` touches neither the file system nor child processes. A new
 directory inherits none of those rules: add its own to `.oxlintrc.json`.
@@ -37,7 +37,7 @@ name `.ts` files, and only erasable TypeScript works, which `erasableSyntaxOnly`
 **Raise `RECORDING_FORMAT` (`packages/core/src/recording/types.ts`) whenever the hook
 starts accepting something it used to doubt.** A print is trusted on any tree, so a print
 made under a looser rule must never be read by a stricter one. Leaving out a file of
-orkatest's own does not count.
+skore's own does not count.
 
 **Changing how a label is built (`packages/cli/src/label.ts`) discards every record kept
 under the old labels.** Say so in the change.
@@ -54,7 +54,7 @@ under the old labels.** Say so in the change.
 | `notes/YYYY-MM/*` | design work, and why it went the way it did                                 | **working** — frozen      |
 
 A dated note is never edited; read its status line rather than assuming it describes the
-code. Kept-true prose may cite a dated note, never a `todo/` entry, because an entry is
+code. The notes of 2026-11 call skore by its working name, orkatest. Kept-true prose may cite a dated note, never a `todo/` entry, because an entry is
 deleted the day its work lands.
 
 ## Rules mostly nothing checks for you

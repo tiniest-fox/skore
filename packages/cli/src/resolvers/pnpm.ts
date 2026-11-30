@@ -16,7 +16,7 @@
 import { execFileSync } from "node:child_process"
 import { readFileSync } from "node:fs"
 import { join, relative } from "node:path"
-import type { Resolver, ResolveContext, Stage } from "@orkatest/core/plugin"
+import type { Resolver, ResolveContext, Stage } from "@skore/core/plugin"
 import { Refused } from "../refused.ts"
 
 const manifestOf = (dir: string): unknown =>

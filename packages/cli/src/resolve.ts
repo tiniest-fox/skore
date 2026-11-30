@@ -1,7 +1,7 @@
 // Commands into stages: each command through the resolvers in order, the first that knows
 // it resolving it, and a command none knows as one stage, run as written.
 
-import type { Resolver, RunnerPlugin, Stage } from "@orkatest/core/plugin"
+import type { Resolver, RunnerPlugin, Stage } from "@skore/core/plugin"
 import { Refused } from "./refused.ts"
 
 /** How deep one command may resolve into another: past it, a script is calling itself. */

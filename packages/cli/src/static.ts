@@ -7,8 +7,8 @@
 
 import { spawn } from "node:child_process"
 import { delimiter, join } from "node:path"
-import { cutMiddle, trimmedOutput } from "@orkatest/core/output"
-import type { Outcome, Stage } from "@orkatest/core/plugin"
+import { cutMiddle, trimmedOutput } from "@skore/core/output"
+import type { Outcome, Stage } from "@skore/core/plugin"
 
 const PATH_NAME = "PATH"
 
@@ -42,7 +42,7 @@ export const runStatic = (root: string, stage: Stage): Promise<Outcome> =>
         passed: false,
         text:
           lines.length === 0
-            ? `It exited ${code ?? "on a signal"} and printed nothing orkatest could show you.\n`
+            ? `It exited ${code ?? "on a signal"} and printed nothing skore could show you.\n`
             : `${cutMiddle(lines, stage.command).join("\n")}\n`,
       })
     })

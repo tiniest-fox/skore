@@ -1,12 +1,12 @@
 // The recording hook's vitest adapter: a setup file that tells the hook where a test file
-// starts and ends. A stage run through orkatest lists it first in each project's
+// starts and ends. A stage run through skore lists it first in each project's
 // `setupFiles`; a project running vitest some other way, under the hook, lists it in its own
 // config.
 //
 // vitest evaluates a setup file once per test file, before the test file itself, so the
 // claim here comes before any of the test's own code runs; the `afterAll` registered here
 // runs after the test file's own, since vitest runs those hooks in reverse. It imports
-// nothing — not even `vitest`, which from this file would resolve to orkatest's copy rather
+// nothing — not even `vitest`, which from this file would resolve to skore's copy rather
 // than the project's, nor core's `recorder.ts`, which Vite would have to resolve from here —
 // and reaches the runner through the global vitest puts its own exports on for in-source
 // tests.
@@ -18,7 +18,7 @@ interface Recorder {
   readonly finish: () => void
 }
 
-const recorder: unknown = Reflect.get(globalThis, Symbol.for("orkatest.recording"))
+const recorder: unknown = Reflect.get(globalThis, Symbol.for("skore.recording"))
 const vitest: unknown = Reflect.get(globalThis, "__vitest_index__")
 
 const isRecorder = (value: unknown): value is Recorder =>

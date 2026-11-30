@@ -23,7 +23,7 @@ import type { Machine } from "./machine.ts"
 import { decodePrint, parsed } from "./recording/decode.ts"
 import { openStore, type Store } from "./store.ts"
 
-const scratch = mkdtempSync(join(tmpdir(), "orkatest-store-"))
+const scratch = mkdtempSync(join(tmpdir(), "skore-store-"))
 afterAll(() => {
   rmSync(scratch, { recursive: true, force: true })
 })

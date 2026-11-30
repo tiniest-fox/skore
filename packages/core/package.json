@@ -1,5 +1,5 @@
 {
-  "name": "@orkatest/core",
+  "name": "@skore/core",
   "version": "0.1.0",
   "description": "Record what each test file reads, and skip it while none of that changes.",
   "license": "MIT",

@@ -6,17 +6,17 @@
 //
 // | Variable | What a stage does with it |
 // |---|---|
-// | `ORKATEST_UNITS_PROVEN` | reads it: the units already proven, one per line. Skip them |
-// | `ORKATEST_UNITS_OUT` | appends to it: each unit as it passes, one per line, the whole line and its newline in one write |
-// | `ORKATEST_UNITS_PRINTED` | may read it: the units of `ORKATEST_UNITS_PROVEN` only a print vouches for, to say how many |
-// | `ORKATEST_RECORDING_*`, `NODE_OPTIONS` | the hook, loaded into every Node process the stage starts |
+// | `SKORE_UNITS_PROVEN` | reads it: the units already proven, one per line. Skip them |
+// | `SKORE_UNITS_OUT` | appends to it: each unit as it passes, one per line, the whole line and its newline in one write |
+// | `SKORE_UNITS_PRINTED` | may read it: the units of `SKORE_UNITS_PROVEN` only a print vouches for, to say how many |
+// | `SKORE_RECORDING_*`, `NODE_OPTIONS` | the hook, loaded into every Node process the stage starts |
 //
 // `finish` keeps what the stages proved however they ended: a run that fails or is killed
 // keeps every unit it wrote, so the next run on the same tree starts where it stopped.
 //
 // Orkestra's engine hands a check `ORKESTRA_UNITS_PROVEN` and `ORKESTRA_UNITS_OUT` for the
 // same purpose. Where they are set, the units they name are proven too, and every unit the
-// stages prove is also written there, so a check that runs orkatest keeps Orkestra's records.
+// stages prove is also written there, so a check that runs skore keeps Orkestra's records.
 
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -115,7 +115,7 @@ export const startSession = async (store: Store, options: SessionOptions): Promi
       ? await store.misses(prints, options.root)
       : new Map<string, string>()
 
-  const dir = mkdtempSync(join(tmpdir(), "orkatest-session-"))
+  const dir = mkdtempSync(join(tmpdir(), "skore-session-"))
   const provenFile = join(dir, "proven")
   const out = join(dir, "out")
   const printedFile = join(dir, "printed")
@@ -129,9 +129,9 @@ export const startSession = async (store: Store, options: SessionOptions): Promi
     prints === undefined
       ? {}
       : {
-          ORKATEST_RECORDING_DIR: recording,
-          ORKATEST_RECORDING_SEALED: options.sealed.join(","),
-          ORKATEST_RECORDING_PROFILES: profilesEnv(options.profiles),
+          SKORE_RECORDING_DIR: recording,
+          SKORE_RECORDING_SEALED: options.sealed.join(","),
+          SKORE_RECORDING_PROFILES: profilesEnv(options.profiles),
           // After the project's own options, so its loaders load first.
           NODE_OPTIONS: before === undefined ? hook : `${before} ${hook}`,
         }
@@ -156,9 +156,9 @@ export const startSession = async (store: Store, options: SessionOptions): Promi
     proven,
     printed: byPrint.length,
     env: {
-      ORKATEST_UNITS_PROVEN: provenFile,
-      ORKATEST_UNITS_OUT: out,
-      ORKATEST_UNITS_PRINTED: printedFile,
+      SKORE_UNITS_PROVEN: provenFile,
+      SKORE_UNITS_OUT: out,
+      SKORE_UNITS_PRINTED: printedFile,
       ...recordingEnv,
     },
     finish,

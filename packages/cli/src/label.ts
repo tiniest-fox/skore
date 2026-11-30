@@ -1,7 +1,7 @@
 // The label a claimed stage's units and prints are kept under.
 
 import { relative } from "node:path"
-import type { RunnerPlugin, Stage } from "@orkatest/core/plugin"
+import type { RunnerPlugin, Stage } from "@skore/core/plugin"
 
 /**
  * `given` where the run names one, so stages can share their records on purpose; otherwise

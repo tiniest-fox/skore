@@ -7,4 +7,4 @@ is itself sealed, or a script file the test made in a temp directory, which the 
 already judges by its shebang.
 
 **Trigger:** shells are still the largest reason in `--explain` once Orkestra runs on
-orkatest. Settled by the narrower rule, with `RECORDING_FORMAT` raised.
+skore. Settled by the narrower rule, with `RECORDING_FORMAT` raised.

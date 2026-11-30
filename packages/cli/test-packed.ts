@@ -1,6 +1,6 @@
 // Runs the flow tests against the package as npm would install it: `dist/` packed, the
-// tarball installed into a project of its own, and the `orkatest` command npm linked
-// for it handed to the flows through `ORKATEST_TEST_CLI`. Run `pnpm build` first.
+// tarball installed into a project of its own, and the `skore` command npm linked
+// for it handed to the flows through `SKORE_TEST_CLI`. Run `pnpm build` first.
 //
 // Installed under `node_modules` is where Node refuses to strip types, so a bundle that
 // still reached for a `.ts` file fails here and nowhere else.
@@ -24,7 +24,7 @@ const must = (command: string, args: readonly string[], cwd: string): string => 
   return ran.stdout
 }
 
-const dir = realpathSync(mkdtempSync(join(tmpdir(), "orkatest-packed-")))
+const dir = realpathSync(mkdtempSync(join(tmpdir(), "skore-packed-")))
 try {
   const packed: unknown = JSON.parse(
     must("npm", ["pack", "--json", "--pack-destination", dir], join(HERE, "dist")),
@@ -38,7 +38,7 @@ try {
     stdio: "inherit",
     env: {
       ...process.env,
-      ORKATEST_TEST_CLI: join(dir, "node_modules", ".bin", "orkatest"),
+      SKORE_TEST_CLI: join(dir, "node_modules", ".bin", "skore"),
     },
   })
   process.exitCode = ran.status ?? 1

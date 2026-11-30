@@ -1,6 +1,6 @@
 # Write the list of skipped files
 
-Orkestra's `ork proofs run --skipped <dir>` writes what a run skipped. `orkatest proofs
+Orkestra's `ork proofs run --skipped <dir>` writes what a run skipped. `skore proofs
 fetch` imports the records and the ordinary run skips on them, but nothing writes that
 list.
 

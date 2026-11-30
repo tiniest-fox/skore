@@ -97,7 +97,7 @@
           {
             "patterns": [
               {
-                "group": ["@orkatest/*", "yaml", "vitest", "vitest/*"],
+                "group": ["@skore/*", "yaml", "vitest", "vitest/*"],
                 "allowTypeImports": true,
                 "message": "The recording hook and the vitest setup file run inside the project's own processes. Import only Node's built-ins and files of core that do the same; a type-only import is erased and is fine."
               }
