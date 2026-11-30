@@ -5,6 +5,7 @@
 
 import { createHash } from "node:crypto"
 import {
+  appendFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -57,8 +58,21 @@ describe("the store's passes", () => {
     const dir = project()
     await storeIn(dir).prove("u1", ["a.test.ts", "b.test.ts"])
     await storeIn(dir).prove("u1", ["a.test.ts"])
-    expect(await storeIn(dir).proven("u1")).toEqual(["a.test.ts", "b.test.ts"])
+    expect((await storeIn(dir).proven("u1")).toSorted()).toEqual(["a.test.ts", "b.test.ts"])
     expect(await storeIn(dir).proven("u2")).toEqual([])
+  })
+
+  it("never joins a line a killed writer cut short onto a later writer's", async () => {
+    const dir = project()
+    const killed = await storeIn(dir).unitsFile("u1")
+    appendFileSync(killed, "a.test.ts\n")
+    appendFileSync(killed, "src/")
+    const next = await storeIn(dir).unitsFile("u1")
+    appendFileSync(next, "b.test.ts\n")
+    await storeIn(dir).prove("u1", ["c.test.ts"])
+    const proven = await storeIn(dir).proven("u1")
+    expect(proven).not.toContain("src/b.test.ts")
+    expect(proven.toSorted()).toEqual(["a.test.ts", "b.test.ts", "c.test.ts"])
   })
 })
 

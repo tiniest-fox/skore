@@ -2,10 +2,12 @@
 // cases are about how stages resolve, run and report, so most runs keep and read no records
 // (`PLAIN`); `prints.test.ts` has the skipping.
 
-import { writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { setTimeout as sleep } from "node:timers/promises"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
-import { lines, skore, project, type Ran } from "./support/project.ts"
+import { lines, skore, project, type Ran, startSkore } from "./support/project.ts"
 
 /** A run that keeps no records and reads none. */
 const PLAIN = ["--no-prints", "--no-units", "--no-pass-cache"]
@@ -79,6 +81,48 @@ test("setup", () => {
       "test files: 0 ran, 2 already proven",
     )
   })
+})
+
+/** A test file that passes, beside one that never ends while `HANG` is set. */
+const HANGING: Record<string, string> = {
+  "package.json": `{ "type": "module", "scripts": { "test": "vitest run" } }\n`,
+  "vitest.config.js": `export default { test: { include: ["*.test.js"], testTimeout: 600_000 } }\n`,
+  "passes.test.js": `import { expect, test } from "vitest"\ntest("passes", () => expect(1).toBe(1))\n`,
+  "hangs.test.js": `import { test } from "vitest"
+test("hangs", async () => {
+  if (process.env.HANG) await new Promise(() => {})
+})
+`,
+}
+
+describe("skore, on a run that is killed", () => {
+  it("keeps each test file it proved before the kill, and the next run skips it", async () => {
+    const dir = project(HANGING, true)
+    // Outside the project: a file there is part of the tree the next run proves against.
+    const out = join(mkdtempSync(join(tmpdir(), "skore-out-")), "out")
+    writeFileSync(out, "")
+    const proved = (): boolean => readFileSync(out, "utf8") !== ""
+
+    const killed = startSkore(dir, ["--no-prints", "pnpm test"], {
+      HANG: "1",
+      ORKESTRA_UNITS_OUT: out,
+    })
+    const ended = new Promise((done) => killed.on("exit", done))
+    while (!proved()) {
+      // oxlint-disable-next-line no-await-in-loop -- polls until the passing file is written
+      await sleep(50)
+    }
+    // The whole run at once, vitest's workers with it, as a check's timeout ends one.
+    process.kill(-(killed.pid ?? 0), "SIGKILL")
+    await ended
+
+    expect(lines(out)).toEqual(["passes.test.js"])
+    const again = skore(dir, ["--no-prints", "pnpm test"])
+    expect({ status: again.status, stdout: again.stdout }).toEqual({
+      status: 0,
+      stdout: "→ pnpm test\n✓ pnpm test — test files: 1 ran, 1 already proven\n",
+    })
+  }, 60_000)
 })
 
 /** A project of failing test files beside one that passes, and its stage's run. */
