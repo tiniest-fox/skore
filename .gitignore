@@ -3,3 +3,12 @@ dist/
 coverage/
 *.tsbuildinfo
 .DS_Store
+
+# Orkestra runtime data
+.orkestra/.trak/
+.orkestra/.database/
+.orkestra/.processes.json*
+.orkestra/records/
+.orkestra/.worktrees/
+.orkestra/.local/
+.orkestra/.cache/

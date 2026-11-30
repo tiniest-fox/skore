@@ -8,7 +8,9 @@ same code. `README.md` says what it does; read it first.
 
 **`pnpm verify` must pass with zero warnings.** It is `fmt:check → check → lint → knip →
 test`. Nothing is complete until it has been run — not paraphrased, not assumed. A change
-to a path, an import of a dependency, or `build.ts` also runs `pnpm test:packed`.
+to a path, an import of a dependency, or `build.ts` also runs `pnpm test:packed`. Under
+Orkestra, the `verify` check (`.orkestra/checks/verify.sh`) runs both through this
+checkout's own skore.
 
 **Never change `../orkestra` from here.** A change Orkestra needs is its own piece of work
 in that repository.

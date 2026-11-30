@@ -1,0 +1,7 @@
+# Every agent runs on opus, as in Orkestra. Without this file the engine's default is sonnet.
+default: opus
+models:
+  claude:
+    - name: opus
+    - name: sonnet
+    - name: haiku
