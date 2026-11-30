@@ -14,6 +14,9 @@ const env = {
   GIT_COMMITTER_EMAIL: "test@example.com",
   GIT_AUTHOR_DATE: "2026-01-01T00:00:00Z",
   GIT_COMMITTER_DATE: "2026-01-01T00:00:00Z",
+  // A machine with `CI` set uses no print that leans on an assumption, and every fixture's
+  // prints lean on its lockfile. Empty counts as unset; a test that wants CI sets it.
+  CI: "",
 }
 
 export default defineConfig({
