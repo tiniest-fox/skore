@@ -1,0 +1,28 @@
+{
+  "design": "2026-11/skore-page/v1/terminal-first",
+  "savedAt": "2026-11-30T21:46:45.596Z",
+  "values": {
+    "ground": "slate",
+    "ink": "#ffffff",
+    "signal": "green",
+    "measure": 1120,
+    "rhythm": 48,
+    "heading": {
+      "size": 44,
+      "weight": 500,
+      "face": "prose"
+    },
+    "notes": {
+      "side": "left",
+      "width": 330,
+      "face": "grotesque",
+      "numbered": true
+    },
+    "terminal": {
+      "size": 14,
+      "frame": "tint",
+      "radius": 4,
+      "title": false
+    }
+  }
+}
