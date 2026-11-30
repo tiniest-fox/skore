@@ -7,12 +7,12 @@
 // | Variable | What a stage does with it |
 // |---|---|
 // | `SKORE_UNITS_PROVEN` | reads it: the units already proven, one per line. Skip them |
-// | `SKORE_UNITS_OUT` | appends to each file it names, split by `path.delimiter`: each unit as it passes, one per line, the whole line and its newline in one write |
+// | `SKORE_UNITS_OUT` | appends to each file it names, one path a line: each unit as it passes, one per line, the whole line and its newline in one write |
 // | `SKORE_UNITS_PRINTED` | may read it: the units of `SKORE_UNITS_PROVEN` only a print vouches for, to say how many |
 // | `SKORE_RECORDING_*`, `NODE_OPTIONS` | the hook, loaded into every Node process the stage starts |
 //
-// **A unit is kept the moment it passes.** `SKORE_UNITS_OUT` names the store's own file of
-// units for the tree, so a run that fails, times out or is killed keeps every unit it
+// **A unit is kept the moment it passes.** `SKORE_UNITS_OUT` names a file of units the store
+// made for this session alone, under the tree's unit key, so a run that fails, times out or is killed keeps every unit it
 // proved, and the next run on the same tree starts where it stopped. `finish` keeps the
 // prints, which need the whole recording, and says what the stages proved.
 //
@@ -23,7 +23,7 @@
 
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { delimiter, join } from "node:path"
+import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { type HookProfile, profilesEnv } from "./hook/profile.ts"
 import { printKey, unitKey } from "./keys.ts"
@@ -162,7 +162,7 @@ export const startSession = async (store: Store, options: SessionOptions): Promi
     printed: byPrint.length,
     env: {
       SKORE_UNITS_PROVEN: provenFile,
-      SKORE_UNITS_OUT: outs.join(delimiter),
+      SKORE_UNITS_OUT: outs.join("\n"),
       SKORE_UNITS_PRINTED: printedFile,
       ...recordingEnv,
     },

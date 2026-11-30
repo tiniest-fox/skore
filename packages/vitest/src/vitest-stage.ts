@@ -15,7 +15,7 @@
 //   printed only under a failure's report, trimmed and cut in the middle.
 // - **Proven files are not run again.** The files `SKORE_UNITS_PROVEN` names are left out
 //   of the suite before it runs.
-// - **Each passing file is recorded** in every file `SKORE_UNITS_OUT` names as that file
+// - **Each passing file is recorded** in every file `SKORE_UNITS_OUT` names, one path a line, as that file
 //   finishes, one path a line, whole line and newline in one write — so a run that fails or
 //   is killed still keeps what it proved.
 // - **Where the run records, the setup file is listed with no project config.** This puts
@@ -32,7 +32,7 @@
 
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
-import { delimiter, join, relative, resolve } from "node:path"
+import { join, relative, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { stripVTControlCharacters } from "node:util"
 import { cutMiddle, trimmedOutput } from "@skore/core/output"
@@ -406,7 +406,7 @@ const runVitest = async (
     reporters: [
       ...asked.filter((name): name is string => typeof name === "string"),
       failures.reporter,
-      ...(out === undefined ? [] : [unitsReporter(out.split(delimiter))]),
+      ...(out === undefined ? [] : [unitsReporter(out.split("\n"))]),
     ],
   })
   let skipped = 0

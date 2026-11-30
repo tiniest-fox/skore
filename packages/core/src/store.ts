@@ -1,13 +1,18 @@
-// The file store: one empty file per whole-command pass under `passes/`, one file of units
-// per unit key under `units/`, one file per name and checkout under `trees/` naming the tree
+// The file store: one empty file per whole-command pass under `passes/`, one directory of
+// unit files per unit key under `unit-runs/`, one file per name and checkout under `trees/` naming the tree
 // it last passed on there, and up to `PRINTS_PER_UNIT` prints per unit under
 // `prints/<key>/`, beside `prints/texts/` — the source texts a print's `Code` and `Barrel`
 // inputs were recorded from, by sha, which a later checkout is diffed against. A copy of
 // `prints/` laid out the same way is what `packed` hands out and `adopt` takes in.
 //
 // Passes and unit files are never pruned: a pass is an empty file, a unit file is the lines
-// its runs wrote, and a key nothing will ask for again costs one directory entry. Prints
+// its run wrote, and a key nothing will ask for again costs one directory entry. Prints
 // are, because every worktree shares them.
+//
+// **Each writer of units has a file of its own**, which nothing writes once that writer is
+// done. A stage appends to its file as each unit passes, so a killed one can leave a last
+// line cut short; reading drops each file's unterminated last line, and since no later
+// append can land after it, a cut line is never joined into a name that did not pass.
 //
 // **A print is named by its unit and its inputs**, so a run on other content — `main`'s,
 // or another branch's — adds a print beside the one a branch relies on rather than
@@ -17,10 +22,9 @@
 // print evicted last naming it does.
 
 import { spawnSync } from "node:child_process"
-import { createHash } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import {
-  appendFile,
   copyFile,
   mkdir,
   readdir,
@@ -61,8 +65,8 @@ export interface Store {
   readonly proven: (key: string) => Promise<readonly string[]>
   readonly prove: (key: string, units: readonly string[]) => Promise<void>
   /**
-   * The file the units under `key` are kept in, its directory made: a stage that appends
-   * each unit to it as the unit passes, whole line and newline in one write, proves it.
+   * A new file of units under `key`, for one writer alone, its directory made: a stage that
+   * appends each unit to it as the unit passes, whole line and newline in one write, proves it.
    */
   readonly unitsFile: (key: string) => Promise<string>
   /** The units whose prints under a print key still hold in the checkout at `cwd`. */
@@ -97,14 +101,14 @@ const codeOf = (cause: unknown): unknown =>
  * Each unit once, and none where nothing was ever proven under the key. A last line with no
  * newline is a write a killed stage cut short, and names no unit.
  */
-const readUnits = async (path: string): Promise<readonly string[]> => {
-  try {
-    const lines = (await readFile(path, "utf8")).split("\n").slice(0, -1)
-    return [...new Set(lines.filter((u) => u !== ""))]
-  } catch (cause) {
+const readUnits = async (dir: string): Promise<readonly string[]> => {
+  const names = await readdir(dir).catch((cause: unknown) => {
     if (codeOf(cause) === "ENOENT") return []
     throw cause
-  }
+  })
+  const texts = await Promise.all(names.map((name) => readFile(join(dir, name), "utf8")))
+  const lines = texts.flatMap((text) => text.split("\n").slice(0, -1))
+  return [...new Set(lines.filter((u) => u !== ""))]
 }
 
 /**
@@ -570,7 +574,12 @@ const adoptInto = async (prints: string, from: string, key: string): Promise<rea
 export const openStore = (dir: string, machine: Machine = THIS_MACHINE): Store => {
   const passes = join(dir, "passes")
   const trees = join(dir, "trees")
-  const units = join(dir, "units")
+  const units = join(dir, "unit-runs")
+  /** A new file of units under `key`, named so no other writer's can share it. */
+  const ownFile = async (key: string): Promise<string> => {
+    await mkdir(join(units, key), { recursive: true })
+    return join(units, key, randomUUID())
+  }
   const places: Places = { prints: join(dir, "prints"), texts: join(dir, "prints", "texts") }
   return {
     dir,
@@ -590,13 +599,9 @@ export const openStore = (dir: string, machine: Machine = THIS_MACHINE): Store =
     proven: (key) => readUnits(join(units, key)),
     prove: async (key, proved) => {
       if (proved.length === 0) return
-      await mkdir(units, { recursive: true })
-      await appendFile(join(units, key), proved.map((u) => `${u}\n`).join(""))
+      await writeFile(await ownFile(key), proved.map((u) => `${u}\n`).join(""))
     },
-    unitsFile: async (key) => {
-      await mkdir(units, { recursive: true })
-      return join(units, key)
-    },
+    unitsFile: ownFile,
     printed: async (key, cwd) => {
       const at = join(places.prints, key)
       const paths = (await readdir(at).catch(() => [])).map((name) => join(at, name))
