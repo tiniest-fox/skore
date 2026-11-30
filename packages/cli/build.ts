@@ -33,7 +33,8 @@ const field = (name: string): unknown =>
   typeof source === "object" && source !== null ? Reflect.get(source, name) : undefined
 
 const MANIFEST = {
-  name: "skore",
+  // Scoped: npm refuses `skore` alone as too close to `store`. The command is still `skore`.
+  name: "@tiniestfox/skore",
   version: field("version"),
   description: field("description"),
   license: "MIT",

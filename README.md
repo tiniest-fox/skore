@@ -5,7 +5,7 @@ extracted from Orkestra's check caching so it can run without Orkestra: the scor
 orchestra plays from, and the score your work has already earned.
 
 ```bash
-pnpm add -D skore            # Node 24 or later; vitest 4 or 5 for the vitest plugin
+pnpm add -D @tiniestfox/skore # Node 24 or later; vitest 4 or 5 for the vitest plugin
 ```
 
 ```bash
@@ -104,7 +104,7 @@ Linux runner.
 
 ## Packages
 
-npm has one package, `skore`, with no dependencies: a bundle of the three workspace
+npm has one package, `@tiniestfox/skore`, with no dependencies: a bundle of the three workspace
 packages below. In this repository they are kept apart:
 
 | Package         | Contents                                                                                                                                    |
