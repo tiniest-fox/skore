@@ -39,13 +39,13 @@ jobs:
 
       - run: pnpm verify
 
-      # `node-compile-cache` is Node's own, which vitest and knip turn on, and which a fresh
-      # runner sees appear.
+      # Kept there on purpose, and so not a leak: `node-compile-cache`, Node's own, which
+      # vitest and knip turn on; and `pnpm-dir-locks-<uid>`, where pnpm itself keeps locks.
       - name: Fail on what the checks left in the temp directory
         run: |
           ls -A "${TMPDIR:-/tmp}" | sort > "$RUNNER_TEMP/tmp-after"
           left=$(comm -13 "$RUNNER_TEMP/tmp-before" "$RUNNER_TEMP/tmp-after" \
-            | grep -Ev '^node-compile-cache$' || true)
+            | grep -Ev '^(node-compile-cache|pnpm-dir-locks-[0-9]+)$' || true)
           if [ -n "$left" ]; then
             echo "The checks left these in ${TMPDIR:-/tmp}, past the run's own temp directory:"
             echo "$left"
