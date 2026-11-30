@@ -2,7 +2,7 @@
 // checkout's, so its vitest and happy-dom are the ones this repository runs, and the
 // skore CLI run in it with a store of its own.
 
-import { spawnSync } from "node:child_process"
+import { type ChildProcess, spawn, spawnSync } from "node:child_process"
 import {
   mkdirSync,
   mkdtempSync,
@@ -97,3 +97,19 @@ export const lines = (file: string): readonly string[] =>
     .split("\n")
     .filter((line) => line !== "")
     .toSorted()
+
+/**
+ * The CLI started in `dir` as `skore` runs it, in a process group of its own, so a case can
+ * kill the run and every process it started at once, as a timeout does.
+ */
+export const startSkore = (
+  dir: string,
+  args: readonly string[],
+  env: Readonly<Record<string, string>> = {},
+): ChildProcess =>
+  spawn(process.execPath, [CLI, "--store", join(dir, ".store"), ...args], {
+    cwd: dir,
+    env: { ...ownEnv(), ...env },
+    stdio: "ignore",
+    detached: true,
+  })
