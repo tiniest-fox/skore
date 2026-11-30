@@ -1,83 +1,420 @@
+/* Terminal First: a slate ground, white ink, grotesque prose and tinted mono terminal blocks,
+   with the favicon's red-orange as the one accent. */
 :root {
-  --ink: #1d1d1f;
-  --muted: #5f5f66;
-  --paper: #fbfbf8;
-  --code: #efefe9;
-  --accent: #3d5afe;
-  font-family:
-    system-ui,
-    -apple-system,
-    "Segoe UI",
-    sans-serif;
-  line-height: 1.55;
+  --ground: #11151a;
+  --ink: #ffffff;
+  --dim: #a9b0b8;
+  --faint: #8a929b;
+  --block: #1a2027;
+  --rule: #2a313a;
+  --accent: #f07a52;
+  --prose: "Helvetica Neue", "Arial Nova", "Nimbus Sans", Arial, sans-serif;
+  --mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
+  color-scheme: dark;
+  background: var(--ground);
   color: var(--ink);
-  background: var(--paper);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --ink: #ececec;
-    --muted: #a3a3ab;
-    --paper: #141416;
-    --code: #222226;
-    --accent: #8c9eff;
-  }
+  font-family: var(--prose);
+  font-size: 16px;
+  line-height: 1.6;
 }
 
 body {
   margin: 0;
 }
 
-main {
-  max-width: 40rem;
+/* Three columns on a desk: the task index, the page, and /llms.txt beside it. */
+.shell {
+  display: grid;
+  grid-template-columns: 180px minmax(0, 1fr) minmax(300px, 360px);
+  grid-template-areas: "index main llms";
+  gap: 40px;
+  max-width: 1360px;
   margin: 0 auto;
-  padding: 4rem 1.25rem;
+  padding: 40px 40px 96px;
 }
 
-h1 {
-  font-size: 3rem;
-  margin: 0 0 0.5rem;
-  letter-spacing: -0.02em;
+.navcol {
+  grid-area: index;
 }
 
-h2 {
-  font-size: 1.1rem;
-  margin: 2.5rem 0 0.5rem;
+.navcol .index {
+  position: sticky;
+  top: 32px;
+  max-height: calc(100vh - 64px);
+  overflow: auto;
 }
 
-.pitch {
-  font-size: 1.3rem;
+main {
+  grid-area: main;
+  min-width: 0;
+  max-width: 720px;
 }
 
-p {
-  color: var(--muted);
+.llms {
+  grid-area: llms;
+  min-width: 0;
+  max-width: 720px;
+  position: sticky;
+  top: 32px;
+  align-self: start;
+  max-height: calc(100vh - 64px);
+  overflow: auto;
+  border-left: 1px solid var(--rule);
+  padding-left: 24px;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--dim);
 }
 
-.pitch,
-h1,
-h2 {
+.llms-head {
+  margin: 0 0 8px;
+  color: var(--faint);
+}
+
+.llms-head a {
+  color: var(--faint);
+}
+
+.llms pre {
+  margin: 0;
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.llms pre a {
   color: var(--ink);
 }
 
-pre,
-code {
-  font-family: ui-monospace, "SF Mono", Menlo, monospace;
-  font-size: 0.95em;
+.index {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 14px;
+  line-height: 1.35;
 }
 
-pre {
-  background: var(--code);
-  padding: 0.75rem 1rem;
-  border-radius: 6px;
-  overflow-x: auto;
+.index li {
+  margin: 0 0 10px;
 }
 
-nav {
+.index a {
   display: flex;
-  gap: 1.5rem;
-  margin-top: 3rem;
+  gap: 8px;
+  color: var(--dim);
+  text-decoration: none;
 }
 
-a {
+.index a:hover {
+  color: var(--ink);
+}
+
+.num {
+  min-width: 1.2ch;
+  font-family: var(--mono);
+  color: var(--faint);
+}
+
+h2 .num {
+  margin-right: 10px;
+}
+
+.phoneindex {
+  display: none;
+}
+
+/* The masthead. */
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.mark {
+  flex: none;
+}
+
+h1 {
+  margin: 0;
+  font-size: 34px;
+  line-height: 1.1;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.pitch {
+  margin: 16px 0 8px;
+  font-size: 19px;
+  line-height: 1.45;
+  color: var(--ink);
+}
+
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 20px;
+  margin: 16px 0 0;
+  font-size: 14px;
+}
+
+.links a {
+  color: var(--ink);
+  text-decoration-color: var(--accent);
+  text-underline-offset: 3px;
+}
+
+/* Sections: the glossary, each task, and the options. */
+section {
+  margin-top: 40px;
+  padding-top: 40px;
+  border-top: 1px solid var(--rule);
+  scroll-margin-top: 24px;
+}
+
+h2 {
+  margin: 0 0 6px;
+  font-size: 23px;
+  line-height: 1.25;
+  font-weight: 700;
+}
+
+h3 {
+  margin: 24px 0 8px;
+  font-size: 15px;
+  line-height: 1.3;
+  font-weight: 700;
+}
+
+p,
+ul {
+  margin: 0 0 12px;
+  color: var(--dim);
+}
+
+ul {
+  padding-left: 20px;
+}
+
+li {
+  margin: 0 0 6px;
+}
+
+.goal {
+  margin: 0 0 20px;
+  color: var(--ink);
+}
+
+code {
+  font-family: var(--mono);
+  font-size: 0.88em;
+  color: var(--ink);
+}
+
+.optlink {
+  text-decoration: none;
+}
+
+.optlink:hover code {
+  text-decoration: underline;
+  text-decoration-color: var(--accent);
+}
+
+/* A terminal block: `$` in the accent, comments faint, output as it is. Lines wrap with a
+   hanging indent rather than scroll, so nothing is cut off on a phone. */
+.term {
+  margin: 0 0 14px;
+  padding: 12px 14px;
+  background: var(--block);
+  border-radius: 4px;
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ink);
+}
+
+.term .ln {
+  display: block;
+  padding-left: 2ch;
+  text-indent: -2ch;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.term .prompt {
   color: var(--accent);
+}
+
+.term .cm {
+  color: var(--faint);
+}
+
+/* The glossary. */
+.gloss {
+  margin: 0;
+}
+
+.gloss div {
+  display: grid;
+  grid-template-columns: 132px minmax(0, 1fr);
+  gap: 16px;
+  padding: 8px 0;
+  border-top: 1px solid var(--rule);
+}
+
+.gloss dt {
+  font-weight: 700;
+}
+
+.gloss dd {
+  margin: 0;
+  color: var(--dim);
+}
+
+/* The options a task uses, at its end. */
+.opts {
+  width: 100%;
+  margin: 20px 0 0;
+  border-collapse: collapse;
+  border-top: 1px solid var(--rule);
+  font-size: 14px;
+  color: var(--dim);
+}
+
+.opts td {
+  padding: 7px 0;
+  border-bottom: 1px solid var(--rule);
+  vertical-align: top;
+}
+
+.opts td:first-child {
+  width: 200px;
+  padding-right: 16px;
+}
+
+/* Every option, A to Z. */
+.entry {
+  display: grid;
+  grid-template-columns: minmax(0, 220px) minmax(0, 1fr);
+  gap: 16px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--rule);
+  scroll-margin-top: 24px;
+}
+
+#options h2 + .entry {
+  margin-top: 14px;
+  border-top: 1px solid var(--rule);
+}
+
+.entry h3 {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 15px;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+.entry .arg {
+  color: var(--dim);
+}
+
+.entry p {
+  margin: 0 0 4px;
+  font-size: 15px;
+}
+
+.meta {
+  font-size: 13px;
+  color: var(--faint);
+}
+
+.meta a {
+  color: var(--faint);
+}
+
+@media (max-width: 1099px) {
+  .shell {
+    grid-template-columns: 180px minmax(0, 1fr);
+    grid-template-areas: "index main" "index llms";
+  }
+
+  .llms {
+    position: static;
+    max-height: none;
+    overflow: visible;
+    border-left: 0;
+    padding-left: 0;
+    border-top: 1px solid var(--rule);
+    padding-top: 24px;
+  }
+}
+
+/* A phone: one column, the index a closed "Tasks" disclosure, /llms.txt below the page, and
+   every table stacked. */
+@media (max-width: 759px) {
+  .shell {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "main" "llms";
+    gap: 32px;
+    padding: 20px 16px 64px;
+  }
+
+  .navcol {
+    display: none;
+  }
+
+  .phoneindex {
+    display: block;
+    margin: 20px 0 0;
+    padding: 10px 14px;
+    border: 1px solid var(--rule);
+    border-radius: 4px;
+  }
+
+  .phoneindex summary {
+    cursor: pointer;
+    font-size: 14px;
+  }
+
+  .phoneindex .index {
+    margin-top: 12px;
+  }
+
+  h1 {
+    font-size: 30px;
+  }
+
+  h2 {
+    font-size: 21px;
+  }
+
+  section {
+    margin-top: 28px;
+    padding-top: 28px;
+  }
+
+  .gloss div,
+  .entry {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+
+  .opts,
+  .opts tbody,
+  .opts tr,
+  .opts td {
+    display: block;
+    width: auto;
+  }
+
+  .opts tr {
+    padding: 7px 0;
+    border-bottom: 1px solid var(--rule);
+  }
+
+  .opts td {
+    padding: 0;
+    border: 0;
+  }
 }

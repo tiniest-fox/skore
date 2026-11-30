@@ -43,10 +43,11 @@ later run skips the test file while every input still matches:
 - A source file may change only inside the body of a function the test never called.
 - A barrel file (only `export … from` lines) may gain names.
 
-A test file the hook cannot account for always runs. That includes a test that writes
-into the project, starts a tool that is not sealed (`--seal`), or opens a network
-connection. The hook does not record environment variables, the clock or randomness, so a
-test whose result depends on one of them can be skipped wrongly.
+A test file the hook cannot account for keeps no print, so it runs again on any changed
+tree; its unit proof still skips it on the same tree. That includes a test that writes into
+the project, starts a tool that is not sealed (`--seal`), or opens a network connection.
+The hook does not record environment variables, the clock or randomness, so a test whose
+result depends on one of them can be skipped wrongly.
 
 To see why a test file ran, and why it keeps no print, add `--explain`:
 
@@ -76,6 +77,8 @@ print that names one.
 --ignore-generated     leave out of the tree the files .gitattributes marks linguist-generated
 --related              run only the test files related to what changed since the last pass
 --select <file>        the project's reads: and held_back: tables, for --related
+--since-tree <tree>    measure change from this tree (default: the last pass here)
+--base <commit>        the commit the branch was cut from
 --parallel             start consecutive unclaimed stages together
 --keep-going           run every claimed stage after a failure
 --store <dir>          where records are kept (default: <git common dir>/skore)
@@ -87,7 +90,19 @@ file proven by `vitest run --project unit` is not skipped by `vitest run -c othe
 Give two commands the same `--label` to let them share records on purpose.
 
 The default store is inside the repository's git directory, so every worktree of the
-repository shares it and nothing needs to be ignored.
+repository shares it and nothing needs to be ignored. Outside git, it is
+`node_modules/.cache/skore`.
+
+`--related` measures change from the last time the same run passed in this checkout, or
+from `--since-tree`. Where it has neither, it measures from `--base`, the commit the branch
+was cut from: by default the merge-base with `origin/HEAD`, else `origin/main`, else `main`.
+`skore changed` prints the files `--related` counts as changed, one per line, and runs
+nothing. It takes `--select`, `--since-tree` and `--base`, but no command; without
+`--since-tree` it measures from `--base`.
+
+```bash
+skore changed --base origin/main
+```
 
 ## CI
 
@@ -101,9 +116,15 @@ skore 'pnpm test'
 ```
 
 Each `proofs` command takes the run's command, so it finds the records under the same
-labels. `publish` refuses while anything is uncommitted, and pushes to `origin` under `refs/passes/<HEAD^{tree}>`. A record is used only on a
-machine with the same OS and architecture, so records from a macOS laptop skip nothing on a
-Linux runner.
+labels. `publish` refuses while anything is uncommitted, and pushes to `origin` under
+`refs/passes/<HEAD^{tree}>`. `fetch` takes the unit proofs published for `HEAD`'s tree and
+the prints beside them; `--prints-from <tree>` takes the prints from that tree instead, such
+as the pull request's head, since a print holds on any tree. `read` prints the test files
+published as proven for `HEAD`'s tree under the run's labels, and changes nothing.
+
+A print is used only on a machine with the same OS and architecture, and a unit proof only
+on the same platform (or the same OS, under `--across os`), so records from a macOS laptop
+skip nothing on a Linux runner.
 
 ## Packages
 
@@ -155,11 +176,16 @@ It goes live once a maintainer approves it: `npm stage list`, then `npm stage ap
 
 ## Site
 
-`site/` is the one-page site at https://skore.tiniestfox.com: plain HTML and CSS, outside
-the pnpm workspace, with no build step. `site/Dockerfile` serves it with nginx. It builds
-from the repository root, so `.git` is in the context, and writes the commit it was built
-from to `/health` as `{"commit":"<sha>"}`. Where the context has no usable `.git`, as in a
-git worktree, the commit is `unknown`.
+`site/` is the one-page site at https://skore.tiniestfox.com: a reference to using skore,
+organized by task, in plain HTML and CSS, outside the pnpm workspace, with no build step.
+It serves the same content as plain text at `/llms.txt`. `site/index.html` and
+`site/llms.txt` are both written by hand and say the same things in the same order, so a
+change to one is made to the other. Plugins, the Orkestra variables and development stay in
+this README.
+
+`site/Dockerfile` serves it with nginx. It builds from the repository root, so `.git` is in
+the context, and writes the commit it was built from to `/health` as `{"commit":"<sha>"}`.
+Where the context has no usable `.git`, as in a git worktree, the commit is `unknown`.
 
 ```bash
 docker build -f site/Dockerfile -t skore-site . && docker run --rm -p 8080:80 skore-site
