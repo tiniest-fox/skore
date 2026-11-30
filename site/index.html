@@ -237,22 +237,22 @@
           <p>The first run records.</p>
           <pre
             class="term"
-          ><span class="ln"><span class="prompt">$</span> skore 'pnpm lint' 'pnpm test'</span><span class="ln">✓ oxlint</span><span class="ln">→ vitest run</span><span class="ln">✓ vitest run — test files: 42 ran, 0 already proven</span></pre>
+          ><span class="ln"><span class="prompt">$</span> skore 'pnpm lint' 'pnpm test'</span><span class="ln">✓ pnpm lint</span><span class="ln">→ pnpm test</span><span class="ln">✓ pnpm test — test files: 42 ran, 0 already proven</span></pre>
           <p>Nothing changed, so nothing runs.</p>
           <pre
             class="term"
-          ><span class="ln"><span class="prompt">$</span> skore 'pnpm lint' 'pnpm test'</span><span class="ln">✓ oxlint — passed on this tree before</span><span class="ln">→ vitest run</span><span class="ln">✓ vitest run — test files: 0 ran, 42 already proven</span></pre>
+          ><span class="ln"><span class="prompt">$</span> skore 'pnpm lint' 'pnpm test'</span><span class="ln">✓ pnpm lint — passed on this tree before</span><span class="ln">→ pnpm test</span><span class="ln">✓ pnpm test — test files: 0 ran, 42 already proven</span></pre>
           <p>One function changed. Only the tests that called it run.</p>
           <pre
             class="term"
-          ><span class="ln"><span class="prompt">$</span> skore 'pnpm lint' 'pnpm test'</span><span class="ln">✓ oxlint</span><span class="ln">→ vitest run</span><span class="ln">✓ vitest run — test files: 3 ran, 39 already proven (39 by print)</span></pre>
+          ><span class="ln"><span class="prompt">$</span> skore 'pnpm lint' 'pnpm test'</span><span class="ln">✓ pnpm lint</span><span class="ln">→ pnpm test</span><span class="ln">✓ pnpm test — test files: 3 ran, 39 already proven (39 by print)</span></pre>
           <p>
             On a fresh checkout, a run is killed after 17 files pass. The next run starts where it
             stopped.
           </p>
           <pre
             class="term"
-          ><span class="ln"><span class="prompt">$</span> skore 'pnpm test'</span><span class="ln">→ vitest run</span><span class="ln">^C</span><span class="ln"><span class="prompt">$</span> skore 'pnpm test'</span><span class="ln">→ vitest run</span><span class="ln">✓ vitest run — test files: 25 ran, 17 already proven</span></pre>
+          ><span class="ln"><span class="prompt">$</span> skore 'pnpm test'</span><span class="ln">→ pnpm test</span><span class="ln">^C</span><span class="ln"><span class="prompt">$</span> skore 'pnpm test'</span><span class="ln">→ pnpm test</span><span class="ln">✓ pnpm test — test files: 25 ran, 17 already proven</span></pre>
           <h3>What it keeps</h3>
           <p>
             A test file that passes keeps a unit proof, under the tree, the label, the platform. It

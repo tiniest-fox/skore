@@ -80,32 +80,32 @@ The parenthesis appears only when some skipped files were vouched for by a print
 The first run records.
 
     $ skore 'pnpm lint' 'pnpm test'
-    ✓ oxlint
-    → vitest run
-    ✓ vitest run — test files: 42 ran, 0 already proven
+    ✓ pnpm lint
+    → pnpm test
+    ✓ pnpm test — test files: 42 ran, 0 already proven
 
 Nothing changed, so nothing runs.
 
     $ skore 'pnpm lint' 'pnpm test'
-    ✓ oxlint — passed on this tree before
-    → vitest run
-    ✓ vitest run — test files: 0 ran, 42 already proven
+    ✓ pnpm lint — passed on this tree before
+    → pnpm test
+    ✓ pnpm test — test files: 0 ran, 42 already proven
 
 One function changed. Only the tests that called it run.
 
     $ skore 'pnpm lint' 'pnpm test'
-    ✓ oxlint
-    → vitest run
-    ✓ vitest run — test files: 3 ran, 39 already proven (39 by print)
+    ✓ pnpm lint
+    → pnpm test
+    ✓ pnpm test — test files: 3 ran, 39 already proven (39 by print)
 
 On a fresh checkout, a run is killed after 17 files pass. The next run starts where it stopped.
 
     $ skore 'pnpm test'
-    → vitest run
+    → pnpm test
     ^C
     $ skore 'pnpm test'
-    → vitest run
-    ✓ vitest run — test files: 25 ran, 17 already proven
+    → pnpm test
+    ✓ pnpm test — test files: 25 ran, 17 already proven
 
 ### What it keeps
 
