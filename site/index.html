@@ -1,0 +1,849 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>skore — skip every test file you have already proven</title>
+    <meta
+      name="description"
+      content="skore wraps a test command and skips every test file it has already proven."
+    />
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <link rel="alternate" href="llms.txt" type="text/plain" title="llms.txt" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <!-- This page and llms.txt say the same things in the same order. Change both together. -->
+    <div class="shell">
+      <nav class="navcol" aria-label="Tasks">
+        <ol class="index">
+          <li><a href="#glossary">Glossary</a></li>
+          <li>
+            <a href="#run"><span class="num">1</span>Run it</a>
+          </li>
+          <li>
+            <a href="#why"><span class="num">2</span>Find out why a file ran</a>
+          </li>
+          <li>
+            <a href="#ci"><span class="num">3</span>Share proofs with CI</a>
+          </li>
+          <li>
+            <a href="#related"><span class="num">4</span>Run only the related tests</a>
+          </li>
+          <li>
+            <a href="#labels"
+              ><span class="num">5</span>Keep two commands' records apart, or together</a
+            >
+          </li>
+          <li>
+            <a href="#off"><span class="num">6</span>Turn recording off</a>
+          </li>
+          <li>
+            <a href="#limits"><span class="num">7</span>Know when it can be wrong</a>
+          </li>
+          <li><a href="#options">Options, A to Z</a></li>
+        </ol>
+      </nav>
+      <main>
+        <header>
+          <div class="brand">
+            <svg class="mark" width="30" height="30" viewBox="0 0 32 32" aria-hidden="true">
+              <rect width="32" height="32" rx="7" fill="#f07a52" />
+              <g
+                transform="translate(16 16) scale(0.72) translate(-16 -16)"
+                stroke="#000"
+                stroke-width="3.5"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                fill="none"
+              >
+                <path d="M3.5 8l3 3 5.5-6" />
+                <path d="M17 8.5H28.5" />
+                <path d="M3.5 16l3 3 5.5-6" />
+                <path d="M17 16.5H28.5" />
+                <path d="M17 24.5H28.5" opacity="0.45" />
+                <circle cx="7.5" cy="24.5" r="1.925" fill="#000" stroke="none" opacity="0.45" />
+              </g>
+            </svg>
+            <h1>skore</h1>
+          </div>
+          <p class="pitch">
+            skore wraps a test command and skips every test file it has already proven.
+          </p>
+          <p>
+            It was extracted from Orkestra's check caching so it can run without Orkestra: the score
+            the orchestra plays from, and the score your work has already earned.
+          </p>
+          <nav class="links" aria-label="Links">
+            <a href="https://github.com/tiniest-fox/skore">GitHub</a
+            ><a href="https://www.npmjs.com/package/@tiniestfox/skore">npm</a
+            ><a href="https://github.com/tiniest-fox/skore#readme">README</a
+            ><a href="/llms.txt">llms.txt</a>
+          </nav>
+          <details class="phoneindex">
+            <summary>Tasks</summary>
+            <ol class="index">
+              <li><a href="#glossary">Glossary</a></li>
+              <li>
+                <a href="#run"><span class="num">1</span>Run it</a>
+              </li>
+              <li>
+                <a href="#why"><span class="num">2</span>Find out why a file ran</a>
+              </li>
+              <li>
+                <a href="#ci"><span class="num">3</span>Share proofs with CI</a>
+              </li>
+              <li>
+                <a href="#related"><span class="num">4</span>Run only the related tests</a>
+              </li>
+              <li>
+                <a href="#labels"
+                  ><span class="num">5</span>Keep two commands' records apart, or together</a
+                >
+              </li>
+              <li>
+                <a href="#off"><span class="num">6</span>Turn recording off</a>
+              </li>
+              <li>
+                <a href="#limits"><span class="num">7</span>Know when it can be wrong</a>
+              </li>
+              <li><a href="#options">Options, A to Z</a></li>
+            </ol>
+          </details>
+        </header>
+        <section id="glossary">
+          <h2>Glossary</h2>
+          <dl class="gloss">
+            <div id="g-tree">
+              <dt>tree</dt>
+              <dd>
+                The checkout's files as git write-tree would hash them: committed or not, untracked
+                included, ignored files left out.
+              </dd>
+            </div>
+            <div id="g-stage">
+              <dt>stage</dt>
+              <dd>
+                One command of a run. A resolver expands each command into stages: the pnpm resolver
+                turns pnpm test into the parts of that script.
+              </dd>
+            </div>
+            <div id="g-claimed-stage">
+              <dt>claimed stage</dt>
+              <dd>
+                A stage a runner plugin runs test file by test file. The vitest plugin claims
+                vitest. A stage no plugin claims, such as oxlint or tsc, runs whole.
+              </dd>
+            </div>
+            <div id="g-unit-proof">
+              <dt>unit proof</dt>
+              <dd>
+                Skips a test file when it passed on this exact tree before. Kept under the tree, the
+                label, the platform.
+              </dd>
+            </div>
+            <div id="g-pass">
+              <dt>pass</dt>
+              <dd>
+                Skips a whole stage no plugin claims when it passed on this exact tree before. Kept
+                under the tree, the stage's directory and command, the platform.
+              </dd>
+            </div>
+            <div id="g-print">
+              <dt>print</dt>
+              <dd>
+                Skips a test file when nothing it depended on has changed, on any tree. Kept under
+                the label, the OS and architecture, the sealed tools.
+              </dd>
+            </div>
+            <div id="g-sealed-tool">
+              <dt>sealed tool</dt>
+              <dd>
+                A tool a test may run in a directory it made, and still be printed (<a
+                  class="optlink"
+                  href="#opt-seal"
+                  ><code>--seal</code></a
+                >).
+              </dd>
+            </div>
+            <div id="g-label">
+              <dt>label</dt>
+              <dd>
+                What a claimed stage's unit proofs and prints are kept under. By default it is the
+                plugin, the directory the stage runs in, and the stage's command less its reporters
+                and shard.
+              </dd>
+            </div>
+            <div id="g-store">
+              <dt>store</dt>
+              <dd>
+                Where records are kept. By default it is &lt;git common dir&gt;/skore, inside the
+                repository's git directory, so every worktree of the repository shares it and
+                nothing needs to be ignored. Outside git, it is node_modules/.cache/skore.
+              </dd>
+            </div>
+          </dl>
+        </section>
+        <section id="run">
+          <h2><span class="num">1</span>Run it</h2>
+          <p class="goal">Install it, wrap the test command, and read what it prints.</p>
+          <h3>Install</h3>
+          <pre
+            class="term"
+          ><span class="ln"><span class="prompt">$</span> pnpm add -D @tiniestfox/skore</span></pre>
+          <ul>
+            <li>Node 24 or later.</li>
+            <li>The vitest plugin needs vitest 4 or 5.</li>
+            <li>npm has one package, @tiniestfox/skore, with no dependencies.</li>
+          </ul>
+          <h3>Wrap the command</h3>
+          <p>Run it from the root of the checkout. The first run records; later runs skip.</p>
+          <pre
+            class="term"
+          ><span class="ln cm"># a pnpm script, resolved into its stages</span><span class="ln"><span class="prompt">$</span> skore 'pnpm test'</span><span class="ln cm"># one command, as words after --</span><span class="ln"><span class="prompt">$</span> skore -- vitest run</span><span class="ln cm"># several commands, run in order</span><span class="ln"><span class="prompt">$</span> skore 'pnpm lint' 'pnpm test'</span></pre>
+          <p>The whole synopsis:</p>
+          <pre
+            class="term"
+          ><span class="ln">skore [options] &lt;command&gt;…</span><span class="ln">skore [options] -- &lt;word&gt;…</span><span class="ln">skore changed [--select &lt;file&gt;] [--since-tree &lt;tree&gt;] [--base &lt;commit&gt;]</span><span class="ln">skore proofs publish|read|fetch [--prints-from &lt;tree&gt;] [options] &lt;command&gt;…</span></pre>
+          <h3>What it runs</h3>
+          <p>
+            A resolver expands one command into stages: the pnpm resolver turns pnpm test into the
+            parts of that script.
+          </p>
+          <p>
+            A runner plugin claims a stage it can run test file by test file. The vitest plugin
+            claims vitest.
+          </p>
+          <p>
+            A stage no plugin claims, such as oxlint or tsc, runs whole, and is skipped whole when
+            it passed on this exact tree before.
+          </p>
+          <p>
+            The run stops at the first stage that fails, unless
+            <a class="optlink" href="#opt-keep-going"><code>--keep-going</code></a> is given.
+          </p>
+          <h3>What it prints</h3>
+          <pre
+            class="term"
+          ><span class="ln cm"># a claimed stage, as it starts and as it passes</span><span class="ln">→ &lt;command&gt;</span><span class="ln">✓ &lt;command&gt; — test files: &lt;N&gt; ran, &lt;M&gt; already proven (&lt;K&gt; by print)</span><span class="ln cm"># an unclaimed stage, skipped</span><span class="ln">✓ &lt;command&gt; — passed on this tree before</span><span class="ln cm"># an unclaimed stage, run and passed</span><span class="ln">✓ &lt;command&gt;</span></pre>
+          <p>
+            The parenthesis appears only when some skipped files were vouched for by a print alone.
+            A stage that fails prints its own output instead, and the run stops there. Under
+            <a class="optlink" href="#opt-keep-going"><code>--keep-going</code></a
+            >, the run ends by naming every failed stage.
+          </p>
+          <h3>A session</h3>
+          <p>The first run records.</p>
+          <pre
+            class="term"
+          ><span class="ln"><span class="prompt">$</span> skore 'pnpm lint' 'pnpm test'</span><span class="ln">✓ pnpm lint</span><span class="ln">→ pnpm test</span><span class="ln">✓ pnpm test — test files: 42 ran, 0 already proven</span></pre>
+          <p>Nothing changed, so nothing runs.</p>
+          <pre
+            class="term"
+          ><span class="ln"><span class="prompt">$</span> skore 'pnpm lint' 'pnpm test'</span><span class="ln">✓ pnpm lint — passed on this tree before</span><span class="ln">→ pnpm test</span><span class="ln">✓ pnpm test — test files: 0 ran, 42 already proven</span></pre>
+          <p>One function changed. Only the tests that called it run.</p>
+          <pre
+            class="term"
+          ><span class="ln"><span class="prompt">$</span> skore 'pnpm lint' 'pnpm test'</span><span class="ln">✓ pnpm lint</span><span class="ln">→ pnpm test</span><span class="ln">✓ pnpm test — test files: 3 ran, 39 already proven (39 by print)</span></pre>
+          <p>
+            On a fresh checkout, a run is killed after 17 files pass. The next run starts where it
+            stopped.
+          </p>
+          <pre
+            class="term"
+          ><span class="ln"><span class="prompt">$</span> skore 'pnpm test'</span><span class="ln">→ pnpm test</span><span class="ln">^C</span><span class="ln"><span class="prompt">$</span> skore 'pnpm test'</span><span class="ln">→ pnpm test</span><span class="ln">✓ pnpm test — test files: 25 ran, 17 already proven</span></pre>
+          <h3>What it keeps</h3>
+          <p>
+            A test file that passes keeps a unit proof, under the tree, the label, the platform. It
+            is kept the moment its test file passes, so a run that fails, times out or is killed
+            keeps every file it proved, and the next run on the same tree skips them.
+          </p>
+          <p>
+            A stage no plugin claims keeps a pass, under the tree, the stage's directory and
+            command, the platform. It is kept when the stage passes. It skips the whole stage when
+            it passed on this exact tree before.
+          </p>
+          <p>
+            The tree is the checkout's files as git write-tree would hash them: committed or not,
+            untracked included, ignored files left out.
+          </p>
+          <p>
+            <a class="optlink" href="#opt-ignore-generated"><code>--ignore-generated</code></a
+            >: leave out of the tree the files .gitattributes marks linguist-generated.
+          </p>
+          <pre
+            class="term"
+          ><span class="ln"><span class="prompt">$</span> skore --ignore-generated 'pnpm test'</span></pre>
+          <h3>Several commands</h3>
+          <p>
+            Commands run in order.
+            <a class="optlink" href="#opt-parallel"><code>--parallel</code></a
+            >: start consecutive unclaimed stages together.
+            <a class="optlink" href="#opt-keep-going"><code>--keep-going</code></a
+            >: run every claimed stage after a failure.
+          </p>
+          <pre
+            class="term"
+          ><span class="ln"><span class="prompt">$</span> skore --parallel 'pnpm lint' 'pnpm typecheck' 'pnpm test'</span><span class="ln"><span class="prompt">$</span> skore --keep-going 'pnpm test:unit' 'pnpm test:e2e'</span></pre>
+          <table class="opts" aria-label="Options used here">
+            <tbody>
+              <tr>
+                <td>
+                  <a class="optlink" href="#opt-ignore-generated"
+                    ><code>--ignore-generated</code></a
+                  >
+                </td>
+                <td>leave out of the tree the files .gitattributes marks linguist-generated</td>
+              </tr>
+              <tr>
+                <td>
+                  <a class="optlink" href="#opt-parallel"><code>--parallel</code></a>
+                </td>
+                <td>start consecutive unclaimed stages together</td>
+              </tr>
+              <tr>
+                <td>
+                  <a class="optlink" href="#opt-keep-going"><code>--keep-going</code></a>
+                </td>
+                <td>run every claimed stage after a failure</td>
+              </tr>
+            </tbody>
+          </table>
+        </section>
+        <section id="why">
+          <h2><span class="num">2</span>Find out why a file ran</h2>
+          <p class="goal">Ask which test files ran, and why each one had to.</p>
+          <pre
+            class="term"
+          ><span class="ln"><span class="prompt">$</span> skore --explain 'pnpm test'</span><span class="ln">Why each test file ran:</span><span class="ln">  b.test.js — its print no longer held: b.js changed; a print is kept</span><span class="ln">  d.test.js — it had no print; no print kept: called `writeFileSync` on /repo/out.txt</span></pre>
+          <p>
+            <a class="optlink" href="#opt-explain"><code>--explain</code></a
+            >: after the run, say why each test file that ran had to. The report starts
+            <code>Why each test file ran:</code>, one line per file. It says nothing under
+            <a class="optlink" href="#opt-no-prints"><code>--no-prints</code></a
+            >.
+          </p>
+          <h3>What a print is</h3>
+          <p>
+            A print skips a test file when nothing it depended on has changed, on any tree. It is
+            kept under the label, the OS and architecture, the sealed tools. The recording hook
+            makes it. The hook loads into every Node process of the run through
+            NODE_OPTIONS=--import, and records every file the test read, every module it loaded and
+            which of its functions ran, and every process it started.
+          </p>
+          <p>A later run skips the test file while every input still matches:</p>
+          <ul>
+            <li>A file read or loaded as data must have the same bytes.</li>
+            <li>
+              A source file may change only inside the body of a function the test never called.
+            </li>
+            <li>A barrel file (only export … from lines) may gain names.</li>
+          </ul>
+          <p>
+            The report above shows both ways a file runs: a print that no longer held, and a file
+            that had none.
+          </p>
+          <h3>Tests that start tools</h3>
+          <p>
+            <a class="optlink" href="#opt-seal"><code>--seal &lt;tool&gt;</code></a
+            >: a tool a test may run in a directory it made, and still be printed. Repeatable. A
+            sealed tool must run in a directory the test made. A test that starts other tools may
+            keep no print; <a class="optlink" href="#opt-explain"><code>--explain</code></a> says
+            when.
+          </p>
+          <pre
+            class="term"
+          ><span class="ln"><span class="prompt">$</span> skore --seal git 'pnpm test'</span></pre>
+          <table class="opts" aria-label="Options used here">
+            <tbody>
+              <tr>
+                <td>
+                  <a class="optlink" href="#opt-explain"><code>--explain</code></a>
+                </td>
+                <td>after the run, say why each test file that ran had to</td>
+              </tr>
+              <tr>
+                <td>
+                  <a class="optlink" href="#opt-seal"><code>--seal &lt;tool&gt;</code></a>
+                </td>
+                <td>a tool a test may run in a directory it made, and still be printed</td>
+              </tr>
+            </tbody>
+          </table>
+        </section>
+        <section id="ci">
+          <h2><span class="num">3</span>Share proofs with CI</h2>
+          <p class="goal">Let CI skip what a laptop already proved.</p>
+          <p>
+            Records stay on the machine that made them. To let CI skip what a laptop proved, publish
+            them with the commit and fetch them on CI before the run.
+          </p>
+          <pre
+            class="term"
+          ><span class="ln cm"># after the commit</span><span class="ln"><span class="prompt">$</span> skore proofs publish 'pnpm test'</span><span class="ln cm"># on CI</span><span class="ln"><span class="prompt">$</span> skore proofs fetch --prints-from &lt;head tree&gt; 'pnpm test'</span><span class="ln cm"># on CI, after the fetch</span><span class="ln"><span class="prompt">$</span> skore 'pnpm test'</span></pre>
+          <ul>
+            <li>
+              Each proofs command takes the run's command, so it finds the records under the same
+              labels.
+            </li>
+            <li>
+              publish refuses while anything is uncommitted, and pushes to origin under
+              refs/passes/&lt;HEAD^{tree}&gt;.
+            </li>
+            <li>
+              fetch takes the unit proofs published for HEAD's tree, and the prints beside them.
+            </li>
+            <li>
+              fetch
+              <a class="optlink" href="#opt-prints-from"><code>--prints-from &lt;tree&gt;</code></a>
+              takes the prints from that tree, such as the pull request's head, rather than from
+              HEAD's.
+            </li>
+            <li>
+              A print is used only on a machine with the same OS and architecture, and a unit proof
+              only on the same platform (or the same OS, under
+              <a class="optlink" href="#opt-across"><code>--across</code></a> os), so records from a
+              macOS laptop skip nothing on a Linux runner.
+            </li>
+          </ul>
+          <h3>Read what was published</h3>
+          <p>
+            <code>proofs read</code> prints the test files proven in what was published for HEAD's
+            tree, one per line, for this run's labels and this machine's platform. It changes
+            nothing.
+          </p>
+          <pre
+            class="term"
+          ><span class="ln"><span class="prompt">$</span> skore proofs read 'pnpm test'</span></pre>
+          <h3>Across platforms</h3>
+          <p>
+            Unit proofs and passes are kept under the platform.
+            <a class="optlink" href="#opt-across"><code>--across platform|os</code></a
+            >: what unit proofs and passes may cross. The default is platform. Under os, a record
+            made on one architecture is used on another of the same OS. A print never crosses
+            either.
+          </p>
+          <pre
+            class="term"
+          ><span class="ln"><span class="prompt">$</span> skore --across os 'pnpm test'</span></pre>
+          <table class="opts" aria-label="Options used here">
+            <tbody>
+              <tr>
+                <td>
+                  <a class="optlink" href="#opt-across"><code>--across platform|os</code></a>
+                </td>
+                <td>what unit proofs and passes may cross</td>
+              </tr>
+            </tbody>
+          </table>
+        </section>
+        <section id="related">
+          <h2><span class="num">4</span>Run only the related tests</h2>
+          <p class="goal">Run the test files related to what changed, not all of them.</p>
+          <pre
+            class="term"
+          ><span class="ln"><span class="prompt">$</span> skore --related 'pnpm test'</span></pre>
+          <p>
+            <a class="optlink" href="#opt-related"><code>--related</code></a
+            >: run only the test files related to what changed since the last pass. The last pass is
+            the last time this same run passed in this checkout. Where there is none, change is
+            measured from the commit the branch was cut from.
+          </p>
+          <p>
+            <a class="optlink" href="#opt-since-tree"><code>--since-tree &lt;tree&gt;</code></a
+            >: measure change from this tree, for
+            <a class="optlink" href="#opt-related"><code>--related</code></a> and skore changed; by
+            default, for a run, the last pass here.
+            <a class="optlink" href="#opt-base"><code>--base &lt;commit&gt;</code></a
+            >: the commit the branch was cut from, for
+            <a class="optlink" href="#opt-related"><code>--related</code></a> and skore changed; by
+            default, the merge-base with origin/HEAD, else origin/main, else main.
+          </p>
+          <pre
+            class="term"
+          ><span class="ln"><span class="prompt">$</span> skore --related --since-tree &lt;tree&gt; 'pnpm test'</span><span class="ln"><span class="prompt">$</span> skore --related --base origin/main 'pnpm test'</span></pre>
+          <p>
+            <a class="optlink" href="#opt-select"><code>--select &lt;file&gt;</code></a
+            >: the project's reads: and held_back: tables, for
+            <a class="optlink" href="#opt-related"><code>--related</code></a
+            >. Refused without <a class="optlink" href="#opt-related"><code>--related</code></a
+            >. The file is YAML. A pattern is a path from the root, where * is any run of
+            characters, / included.
+          </p>
+          <ul>
+            <li>
+              reads: maps a pattern to the files that read a match off disk rather than import it,
+              so those count as changed too. A run:&lt;entry&gt; pattern is a .ts file a test starts
+              as a child process: its readers count when the entry or anything it imports changed.
+            </li>
+            <li>
+              held_back: is a list of entries, each with when: and tests:. A selected test is left
+              out unless a changed file matches one of its entry's when: patterns or is that test
+              itself.
+            </li>
+          </ul>
+          <pre
+            class="term"
+          ><span class="ln"><span class="prompt">$</span> skore --related --select &lt;file&gt; 'pnpm test'</span></pre>
+          <h3>See what changed</h3>
+          <pre
+            class="term"
+          ><span class="ln">skore changed [--select &lt;file&gt;] [--since-tree &lt;tree&gt;] [--base &lt;commit&gt;]</span></pre>
+          <p>
+            Print the files that changed since
+            <a class="optlink" href="#opt-since-tree"><code>--since-tree</code></a
+            >, or else since the commit the branch was cut from (<a class="optlink" href="#opt-base"
+              ><code>--base</code></a
+            >), one per line. It takes no command, and runs nothing.
+          </p>
+          <pre
+            class="term"
+          ><span class="ln"><span class="prompt">$</span> skore changed --base origin/main</span></pre>
+          <table class="opts" aria-label="Options used here">
+            <tbody>
+              <tr>
+                <td>
+                  <a class="optlink" href="#opt-related"><code>--related</code></a>
+                </td>
+                <td>run only the test files related to what changed since the last pass</td>
+              </tr>
+              <tr>
+                <td>
+                  <a class="optlink" href="#opt-select"><code>--select &lt;file&gt;</code></a>
+                </td>
+                <td>
+                  the project's reads: and held_back: tables, for
+                  <a class="optlink" href="#opt-related"><code>--related</code></a>
+                </td>
+              </tr>
+              <tr>
+                <td>
+                  <a class="optlink" href="#opt-since-tree"
+                    ><code>--since-tree &lt;tree&gt;</code></a
+                  >
+                </td>
+                <td>
+                  measure change from this tree, for
+                  <a class="optlink" href="#opt-related"><code>--related</code></a> and skore
+                  changed
+                </td>
+              </tr>
+              <tr>
+                <td>
+                  <a class="optlink" href="#opt-base"><code>--base &lt;commit&gt;</code></a>
+                </td>
+                <td>
+                  the commit the branch was cut from, for
+                  <a class="optlink" href="#opt-related"><code>--related</code></a> and skore
+                  changed
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </section>
+        <section id="labels">
+          <h2><span class="num">5</span>Keep two commands' records apart, or together</h2>
+          <p class="goal">Decide which runs may skip on each other's records.</p>
+          <p>
+            Each claimed stage keeps its records under a label. By default the label is the plugin,
+            the directory the stage runs in, and the stage's command less its reporters and shard.
+          </p>
+          <p>
+            So a file proven by vitest run <code>--project</code> unit is not skipped by vitest run
+            -c other.config.ts. Give two commands the same
+            <a class="optlink" href="#opt-label"><code>--label</code></a> to let them share records
+            on purpose.
+          </p>
+          <p>
+            <a class="optlink" href="#opt-label"><code>--label &lt;name&gt;</code></a
+            >: what unit proofs and prints are kept under; by default, the stage's own label. Two
+            commands given the same label share their records.
+          </p>
+          <pre
+            class="term"
+          ><span class="ln"><span class="prompt">$</span> skore --label unit 'pnpm test:unit'</span></pre>
+          <h3>Where records are kept</h3>
+          <p>
+            The default store is &lt;git common dir&gt;/skore, inside the repository's git
+            directory, so every worktree of the repository shares it and nothing needs to be
+            ignored. Outside git, it is node_modules/.cache/skore.
+          </p>
+          <p>
+            <a class="optlink" href="#opt-store"><code>--store &lt;dir&gt;</code></a
+            >: where records are kept.
+          </p>
+          <pre
+            class="term"
+          ><span class="ln"><span class="prompt">$</span> skore --store /tmp/skore 'pnpm test'</span></pre>
+          <table class="opts" aria-label="Options used here">
+            <tbody>
+              <tr>
+                <td>
+                  <a class="optlink" href="#opt-label"><code>--label &lt;name&gt;</code></a>
+                </td>
+                <td>what unit proofs and prints are kept under</td>
+              </tr>
+              <tr>
+                <td>
+                  <a class="optlink" href="#opt-store"><code>--store &lt;dir&gt;</code></a>
+                </td>
+                <td>where records are kept</td>
+              </tr>
+            </tbody>
+          </table>
+        </section>
+        <section id="off">
+          <h2><span class="num">6</span>Turn recording off</h2>
+          <p class="goal">Keep fewer records, or none, for a run.</p>
+          <p>
+            <a class="optlink" href="#opt-no-prints"><code>--no-prints</code></a
+            >: record nothing, and skip on no print. Unit proofs still skip on the same tree.
+          </p>
+          <pre
+            class="term"
+          ><span class="ln"><span class="prompt">$</span> skore --no-prints 'pnpm test'</span></pre>
+          <p>
+            <a class="optlink" href="#opt-no-units"><code>--no-units</code></a
+            >: keep no unit proofs, and skip on none.
+          </p>
+          <pre
+            class="term"
+          ><span class="ln"><span class="prompt">$</span> skore --no-units 'pnpm test'</span></pre>
+          <p>
+            <a class="optlink" href="#opt-no-pass-cache"><code>--no-pass-cache</code></a
+            >: run every unclaimed stage, even on a tree it passed on, and keep no pass.
+          </p>
+          <pre
+            class="term"
+          ><span class="ln"><span class="prompt">$</span> skore --no-pass-cache 'pnpm lint'</span></pre>
+          <table class="opts" aria-label="Options used here">
+            <tbody>
+              <tr>
+                <td>
+                  <a class="optlink" href="#opt-no-prints"><code>--no-prints</code></a>
+                </td>
+                <td>record nothing, and skip on no print</td>
+              </tr>
+              <tr>
+                <td>
+                  <a class="optlink" href="#opt-no-units"><code>--no-units</code></a>
+                </td>
+                <td>keep no unit proofs, and skip on none</td>
+              </tr>
+              <tr>
+                <td>
+                  <a class="optlink" href="#opt-no-pass-cache"><code>--no-pass-cache</code></a>
+                </td>
+                <td>run every unclaimed stage, even on a tree it passed on, and keep no pass</td>
+              </tr>
+            </tbody>
+          </table>
+        </section>
+        <section id="limits">
+          <h2><span class="num">7</span>Know when it can be wrong</h2>
+          <p class="goal">What skore cannot see, and what it does about it.</p>
+          <h3>It prints nothing it cannot account for.</h3>
+          <p>
+            A test file the hook cannot account for keeps no print, so it runs again on any changed
+            tree: one that writes into the project, starts a tool that is not sealed, or opens a
+            network connection. Its unit proof still skips it on the same tree.
+          </p>
+          <h3>It does not see environment variables, the clock or randomness.</h3>
+          <p>
+            The hook does not record them, so a test whose result depends on one of them can be
+            skipped wrongly.
+          </p>
+          <h3>Some inputs are only assumed.</h3>
+          <p>
+            Such as "the installed packages are what the lockfile says". A print names each
+            assumption it relies on, and a machine where CI is set uses no print that names one.
+          </p>
+          <p>
+            A tool given <a class="optlink" href="#opt-seal"><code>--seal</code></a> may run in a
+            directory the test made, and the test is still printed.
+          </p>
+          <table class="opts" aria-label="Options used here">
+            <tbody>
+              <tr>
+                <td>
+                  <a class="optlink" href="#opt-seal"><code>--seal &lt;tool&gt;</code></a>
+                </td>
+                <td>a tool a test may run in a directory it made, and still be printed</td>
+              </tr>
+            </tbody>
+          </table>
+        </section>
+        <section id="options">
+          <h2>Options, A to Z</h2>
+          <div class="entry" id="opt-across">
+            <h3>--across <span class="arg">platform|os</span></h3>
+            <div>
+              <p>What unit proofs and passes may cross.</p>
+              <p class="meta">default: platform · task: <a href="#ci">Share proofs with CI</a></p>
+            </div>
+          </div>
+          <div class="entry" id="opt-base">
+            <h3>--base <span class="arg">&lt;commit&gt;</span></h3>
+            <div>
+              <p>
+                The commit the branch was cut from, for
+                <a class="optlink" href="#opt-related"><code>--related</code></a> and skore changed.
+              </p>
+              <p class="meta">
+                default: the merge-base with origin/HEAD, else origin/main, else main · task:
+                <a href="#related">Run only the related tests</a>
+              </p>
+            </div>
+          </div>
+          <div class="entry" id="opt-explain">
+            <h3>--explain</h3>
+            <div>
+              <p>After the run, say why each test file that ran had to.</p>
+              <p class="meta">default: — · task: <a href="#why">Find out why a file ran</a></p>
+            </div>
+          </div>
+          <div class="entry" id="opt-ignore-generated">
+            <h3>--ignore-generated</h3>
+            <div>
+              <p>Leave out of the tree the files .gitattributes marks linguist-generated.</p>
+              <p class="meta">default: — · task: <a href="#run">Run it</a></p>
+            </div>
+          </div>
+          <div class="entry" id="opt-keep-going">
+            <h3>--keep-going</h3>
+            <div>
+              <p>Run every claimed stage after a failure.</p>
+              <p class="meta">default: — · task: <a href="#run">Run it</a></p>
+            </div>
+          </div>
+          <div class="entry" id="opt-label">
+            <h3>--label <span class="arg">&lt;name&gt;</span></h3>
+            <div>
+              <p>
+                What unit proofs and prints are kept under. Two commands given the same label share
+                their records.
+              </p>
+              <p class="meta">
+                default: the stage's own label · task:
+                <a href="#labels">Keep two commands' records apart, or together</a>
+              </p>
+            </div>
+          </div>
+          <div class="entry" id="opt-no-pass-cache">
+            <h3>--no-pass-cache</h3>
+            <div>
+              <p>Run every unclaimed stage, even on a tree it passed on, and keep no pass.</p>
+              <p class="meta">default: — · task: <a href="#off">Turn recording off</a></p>
+            </div>
+          </div>
+          <div class="entry" id="opt-no-prints">
+            <h3>--no-prints</h3>
+            <div>
+              <p>Record nothing, and skip on no print. Unit proofs still skip on the same tree.</p>
+              <p class="meta">default: — · task: <a href="#off">Turn recording off</a></p>
+            </div>
+          </div>
+          <div class="entry" id="opt-no-units">
+            <h3>--no-units</h3>
+            <div>
+              <p>Keep no unit proofs, and skip on none.</p>
+              <p class="meta">default: — · task: <a href="#off">Turn recording off</a></p>
+            </div>
+          </div>
+          <div class="entry" id="opt-parallel">
+            <h3>--parallel</h3>
+            <div>
+              <p>Start consecutive unclaimed stages together.</p>
+              <p class="meta">default: — · task: <a href="#run">Run it</a></p>
+            </div>
+          </div>
+          <div class="entry" id="opt-prints-from">
+            <h3>--prints-from <span class="arg">&lt;tree&gt;</span></h3>
+            <div>
+              <p>For skore proofs fetch: take the prints from this tree rather than from HEAD's.</p>
+              <p class="meta">
+                default: HEAD's tree · task: <a href="#ci">Share proofs with CI</a>
+              </p>
+            </div>
+          </div>
+          <div class="entry" id="opt-related">
+            <h3>--related</h3>
+            <div>
+              <p>Run only the test files related to what changed since the last pass.</p>
+              <p class="meta">
+                default: — · task: <a href="#related">Run only the related tests</a>
+              </p>
+            </div>
+          </div>
+          <div class="entry" id="opt-seal">
+            <h3>--seal <span class="arg">&lt;tool&gt;</span></h3>
+            <div>
+              <p>
+                A tool a test may run in a directory it made, and still be printed. Repeatable. A
+                sealed tool must run in a directory the test made. A test that starts other tools
+                may keep no print;
+                <a class="optlink" href="#opt-explain"><code>--explain</code></a> says when.
+              </p>
+              <p class="meta">
+                default: — · task: <a href="#why">Find out why a file ran</a>,
+                <a href="#limits">Know when it can be wrong</a>
+              </p>
+            </div>
+          </div>
+          <div class="entry" id="opt-select">
+            <h3>--select <span class="arg">&lt;file&gt;</span></h3>
+            <div>
+              <p>
+                The project's reads: and held_back: tables, for
+                <a class="optlink" href="#opt-related"><code>--related</code></a
+                >. Refused without <a class="optlink" href="#opt-related"><code>--related</code></a
+                >.
+              </p>
+              <p class="meta">
+                default: — · task: <a href="#related">Run only the related tests</a>
+              </p>
+            </div>
+          </div>
+          <div class="entry" id="opt-since-tree">
+            <h3>--since-tree <span class="arg">&lt;tree&gt;</span></h3>
+            <div>
+              <p>
+                Measure change from this tree, for
+                <a class="optlink" href="#opt-related"><code>--related</code></a> and skore changed.
+              </p>
+              <p class="meta">
+                default: for a run, the last pass here · task:
+                <a href="#related">Run only the related tests</a>
+              </p>
+            </div>
+          </div>
+          <div class="entry" id="opt-store">
+            <h3>--store <span class="arg">&lt;dir&gt;</span></h3>
+            <div>
+              <p>Where records are kept.</p>
+              <p class="meta">
+                default: &lt;git common dir&gt;/skore (outside git, node_modules/.cache/skore) ·
+                task: <a href="#labels">Keep two commands' records apart, or together</a>
+              </p>
+            </div>
+          </div>
+        </section>
+      </main>
+      <aside class="llms" aria-label="llms.txt">
+        <p class="llms-head"><a href="llms.txt">GET /llms.txt</a> · text/plain</p>
+        <pre
+          id="llms-text"
+        >The same content as plain text is at <a href="llms.txt">/llms.txt</a>.</pre>
+      </aside>
+    </div>
+    <script>
+      fetch("llms.txt")
+        .then((r) => (r.ok ? r.text() : Promise.reject(r.status)))
+        .then((t) => {
+          document.getElementById("llms-text").textContent = t
+        })
+        .catch(() => {})
+    </script>
+  </body>
+</html>

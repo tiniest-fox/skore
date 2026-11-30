@@ -44,6 +44,13 @@ skore's own does not count.
 **Changing how a label is built (`packages/cli/src/label.ts`) discards every record kept
 under the old labels.** Say so in the change.
 
+**`site/` is not a package.** It is the one-page site at `https://skore.tiniestfox.com`:
+plain HTML and CSS, outside the pnpm workspace, so `pnpm verify` checks only its formatting.
+`index.html` and `llms.txt` hold the same reference in the same order, written by hand:
+change both together, and check each claim against `packages/`, not against `README.md`.
+Its `Dockerfile` builds from the repository root and stamps the commit into `/health`,
+which `.orkestra/deploy.sh` reads. Keep it free of a build tool and of dependencies.
+
 ## Documents
 
 **The root is kept true; `notes/` is a snapshot.**

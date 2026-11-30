@@ -1,0 +1,365 @@
+# skore
+
+> skore wraps a test command and skips every test file it has already proven.
+
+It was extracted from Orkestra's check caching so it can run without Orkestra: the score the orchestra plays from, and the score your work has already earned.
+
+- GitHub: https://github.com/tiniest-fox/skore
+- npm: https://www.npmjs.com/package/@tiniestfox/skore
+- README: https://github.com/tiniest-fox/skore#readme
+- llms.txt: https://skore.tiniestfox.com/llms.txt
+
+Tasks: 1. Run it · 2. Find out why a file ran · 3. Share proofs with CI · 4. Run only the related tests · 5. Keep two commands' records apart, or together · 6. Turn recording off · 7. Know when it can be wrong. Every option, A to Z, is at the end.
+
+## Glossary
+
+- tree: The checkout's files as git write-tree would hash them: committed or not, untracked included, ignored files left out.
+- stage: One command of a run. A resolver expands each command into stages: the pnpm resolver turns pnpm test into the parts of that script.
+- claimed stage: A stage a runner plugin runs test file by test file. The vitest plugin claims vitest. A stage no plugin claims, such as oxlint or tsc, runs whole.
+- unit proof: Skips a test file when it passed on this exact tree before. Kept under the tree, the label, the platform.
+- pass: Skips a whole stage no plugin claims when it passed on this exact tree before. Kept under the tree, the stage's directory and command, the platform.
+- print: Skips a test file when nothing it depended on has changed, on any tree. Kept under the label, the OS and architecture, the sealed tools.
+- sealed tool: A tool a test may run in a directory it made, and still be printed (`--seal`).
+- label: What a claimed stage's unit proofs and prints are kept under. By default it is the plugin, the directory the stage runs in, and the stage's command less its reporters and shard.
+- store: Where records are kept. By default it is <git common dir>/skore, inside the repository's git directory, so every worktree of the repository shares it and nothing needs to be ignored. Outside git, it is node_modules/.cache/skore.
+
+## 1. Run it
+
+Install it, wrap the test command, and read what it prints.
+
+### Install
+
+    $ pnpm add -D @tiniestfox/skore
+
+- Node 24 or later.
+- The vitest plugin needs vitest 4 or 5.
+- npm has one package, @tiniestfox/skore, with no dependencies.
+
+### Wrap the command
+
+Run it from the root of the checkout. The first run records; later runs skip.
+
+    # a pnpm script, resolved into its stages
+    $ skore 'pnpm test'
+    # one command, as words after --
+    $ skore -- vitest run
+    # several commands, run in order
+    $ skore 'pnpm lint' 'pnpm test'
+
+The whole synopsis:
+
+    skore [options] <command>…
+    skore [options] -- <word>…
+    skore changed [--select <file>] [--since-tree <tree>] [--base <commit>]
+    skore proofs publish|read|fetch [--prints-from <tree>] [options] <command>…
+
+### What it runs
+
+A resolver expands one command into stages: the pnpm resolver turns pnpm test into the parts of that script.
+
+A runner plugin claims a stage it can run test file by test file. The vitest plugin claims vitest.
+
+A stage no plugin claims, such as oxlint or tsc, runs whole, and is skipped whole when it passed on this exact tree before.
+
+The run stops at the first stage that fails, unless `--keep-going` is given.
+
+### What it prints
+
+    # a claimed stage, as it starts and as it passes
+    → <command>
+    ✓ <command> — test files: <N> ran, <M> already proven (<K> by print)
+    # an unclaimed stage, skipped
+    ✓ <command> — passed on this tree before
+    # an unclaimed stage, run and passed
+    ✓ <command>
+
+The parenthesis appears only when some skipped files were vouched for by a print alone. A stage that fails prints its own output instead, and the run stops there. Under `--keep-going`, the run ends by naming every failed stage.
+
+### A session
+
+The first run records.
+
+    $ skore 'pnpm lint' 'pnpm test'
+    ✓ pnpm lint
+    → pnpm test
+    ✓ pnpm test — test files: 42 ran, 0 already proven
+
+Nothing changed, so nothing runs.
+
+    $ skore 'pnpm lint' 'pnpm test'
+    ✓ pnpm lint — passed on this tree before
+    → pnpm test
+    ✓ pnpm test — test files: 0 ran, 42 already proven
+
+One function changed. Only the tests that called it run.
+
+    $ skore 'pnpm lint' 'pnpm test'
+    ✓ pnpm lint
+    → pnpm test
+    ✓ pnpm test — test files: 3 ran, 39 already proven (39 by print)
+
+On a fresh checkout, a run is killed after 17 files pass. The next run starts where it stopped.
+
+    $ skore 'pnpm test'
+    → pnpm test
+    ^C
+    $ skore 'pnpm test'
+    → pnpm test
+    ✓ pnpm test — test files: 25 ran, 17 already proven
+
+### What it keeps
+
+A test file that passes keeps a unit proof, under the tree, the label, the platform. It is kept the moment its test file passes, so a run that fails, times out or is killed keeps every file it proved, and the next run on the same tree skips them.
+
+A stage no plugin claims keeps a pass, under the tree, the stage's directory and command, the platform. It is kept when the stage passes. It skips the whole stage when it passed on this exact tree before.
+
+The tree is the checkout's files as git write-tree would hash them: committed or not, untracked included, ignored files left out.
+
+`--ignore-generated`: leave out of the tree the files .gitattributes marks linguist-generated.
+
+    $ skore --ignore-generated 'pnpm test'
+
+### Several commands
+
+Commands run in order. `--parallel`: start consecutive unclaimed stages together. `--keep-going`: run every claimed stage after a failure.
+
+    $ skore --parallel 'pnpm lint' 'pnpm typecheck' 'pnpm test'
+    $ skore --keep-going 'pnpm test:unit' 'pnpm test:e2e'
+
+Options: --ignore-generated, --parallel, --keep-going
+
+## 2. Find out why a file ran
+
+Ask which test files ran, and why each one had to.
+
+    $ skore --explain 'pnpm test'
+    Why each test file ran:
+      b.test.js — its print no longer held: b.js changed; a print is kept
+      d.test.js — it had no print; no print kept: called `writeFileSync` on /repo/out.txt
+
+`--explain`: after the run, say why each test file that ran had to. The report starts `Why each test file ran:`, one line per file. It says nothing under `--no-prints`.
+
+### What a print is
+
+A print skips a test file when nothing it depended on has changed, on any tree. It is kept under the label, the OS and architecture, the sealed tools. The recording hook makes it. The hook loads into every Node process of the run through NODE_OPTIONS=--import, and records every file the test read, every module it loaded and which of its functions ran, and every process it started.
+
+A later run skips the test file while every input still matches:
+
+- A file read or loaded as data must have the same bytes.
+- A source file may change only inside the body of a function the test never called.
+- A barrel file (only export … from lines) may gain names.
+
+The report above shows both ways a file runs: a print that no longer held, and a file that had none.
+
+### Tests that start tools
+
+`--seal <tool>`: a tool a test may run in a directory it made, and still be printed. Repeatable. A sealed tool must run in a directory the test made. A test that starts other tools may keep no print; `--explain` says when.
+
+    $ skore --seal git 'pnpm test'
+
+Options: --explain, --seal <tool>
+
+## 3. Share proofs with CI
+
+Let CI skip what a laptop already proved.
+
+Records stay on the machine that made them. To let CI skip what a laptop proved, publish them with the commit and fetch them on CI before the run.
+
+    # after the commit
+    $ skore proofs publish 'pnpm test'
+    # on CI
+    $ skore proofs fetch --prints-from <head tree> 'pnpm test'
+    # on CI, after the fetch
+    $ skore 'pnpm test'
+
+- Each proofs command takes the run's command, so it finds the records under the same labels.
+- publish refuses while anything is uncommitted, and pushes to origin under refs/passes/<HEAD^{tree}>.
+- fetch takes the unit proofs published for HEAD's tree, and the prints beside them.
+- fetch --prints-from <tree> takes the prints from that tree, such as the pull request's head, rather than from HEAD's.
+- A print is used only on a machine with the same OS and architecture, and a unit proof only on the same platform (or the same OS, under --across os), so records from a macOS laptop skip nothing on a Linux runner.
+
+### Read what was published
+
+`proofs read` prints the test files proven in what was published for HEAD's tree, one per line, for this run's labels and this machine's platform. It changes nothing.
+
+    $ skore proofs read 'pnpm test'
+
+### Across platforms
+
+Unit proofs and passes are kept under the platform. `--across platform|os`: what unit proofs and passes may cross. The default is platform. Under os, a record made on one architecture is used on another of the same OS. A print never crosses either.
+
+    $ skore --across os 'pnpm test'
+
+Options: --across platform|os
+
+## 4. Run only the related tests
+
+Run the test files related to what changed, not all of them.
+
+    $ skore --related 'pnpm test'
+
+`--related`: run only the test files related to what changed since the last pass. The last pass is the last time this same run passed in this checkout. Where there is none, change is measured from the commit the branch was cut from.
+
+`--since-tree <tree>`: measure change from this tree, for --related and skore changed; by default, for a run, the last pass here. `--base <commit>`: the commit the branch was cut from, for --related and skore changed; by default, the merge-base with origin/HEAD, else origin/main, else main.
+
+    $ skore --related --since-tree <tree> 'pnpm test'
+    $ skore --related --base origin/main 'pnpm test'
+
+`--select <file>`: the project's reads: and held_back: tables, for --related. Refused without --related. The file is YAML. A pattern is a path from the root, where * is any run of characters, / included.
+
+- reads: maps a pattern to the files that read a match off disk rather than import it, so those count as changed too. A run:<entry> pattern is a .ts file a test starts as a child process: its readers count when the entry or anything it imports changed.
+- held_back: is a list of entries, each with when: and tests:. A selected test is left out unless a changed file matches one of its entry's when: patterns or is that test itself.
+
+    $ skore --related --select <file> 'pnpm test'
+
+### See what changed
+
+    skore changed [--select <file>] [--since-tree <tree>] [--base <commit>]
+
+Print the files that changed since --since-tree, or else since the commit the branch was cut from (--base), one per line. It takes no command, and runs nothing.
+
+    $ skore changed --base origin/main
+
+Options: --related, --select <file>, --since-tree <tree>, --base <commit>
+
+## 5. Keep two commands' records apart, or together
+
+Decide which runs may skip on each other's records.
+
+Each claimed stage keeps its records under a label. By default the label is the plugin, the directory the stage runs in, and the stage's command less its reporters and shard.
+
+So a file proven by vitest run --project unit is not skipped by vitest run -c other.config.ts. Give two commands the same --label to let them share records on purpose.
+
+`--label <name>`: what unit proofs and prints are kept under; by default, the stage's own label. Two commands given the same label share their records.
+
+    $ skore --label unit 'pnpm test:unit'
+
+### Where records are kept
+
+The default store is <git common dir>/skore, inside the repository's git directory, so every worktree of the repository shares it and nothing needs to be ignored. Outside git, it is node_modules/.cache/skore.
+
+`--store <dir>`: where records are kept.
+
+    $ skore --store /tmp/skore 'pnpm test'
+
+Options: --label <name>, --store <dir>
+
+## 6. Turn recording off
+
+Keep fewer records, or none, for a run.
+
+`--no-prints`: record nothing, and skip on no print. Unit proofs still skip on the same tree.
+
+    $ skore --no-prints 'pnpm test'
+
+`--no-units`: keep no unit proofs, and skip on none.
+
+    $ skore --no-units 'pnpm test'
+
+`--no-pass-cache`: run every unclaimed stage, even on a tree it passed on, and keep no pass.
+
+    $ skore --no-pass-cache 'pnpm lint'
+
+Options: --no-prints, --no-units, --no-pass-cache
+
+## 7. Know when it can be wrong
+
+What skore cannot see, and what it does about it.
+
+### It prints nothing it cannot account for.
+
+A test file the hook cannot account for keeps no print, so it runs again on any changed tree: one that writes into the project, starts a tool that is not sealed, or opens a network connection. Its unit proof still skips it on the same tree.
+
+### It does not see environment variables, the clock or randomness.
+
+The hook does not record them, so a test whose result depends on one of them can be skipped wrongly.
+
+### Some inputs are only assumed.
+
+Such as "the installed packages are what the lockfile says". A print names each assumption it relies on, and a machine where CI is set uses no print that names one.
+
+A tool given `--seal` may run in a directory the test made, and the test is still printed.
+
+Options: --seal <tool>
+
+## Options, A to Z
+
+--across platform|os
+    What unit proofs and passes may cross.
+    default: platform
+    task: Share proofs with CI
+
+--base <commit>
+    The commit the branch was cut from, for --related and skore changed.
+    default: the merge-base with origin/HEAD, else origin/main, else main
+    task: Run only the related tests
+
+--explain
+    After the run, say why each test file that ran had to.
+    default: —
+    task: Find out why a file ran
+
+--ignore-generated
+    Leave out of the tree the files .gitattributes marks linguist-generated.
+    default: —
+    task: Run it
+
+--keep-going
+    Run every claimed stage after a failure.
+    default: —
+    task: Run it
+
+--label <name>
+    What unit proofs and prints are kept under. Two commands given the same label share their records.
+    default: the stage's own label
+    task: Keep two commands' records apart, or together
+
+--no-pass-cache
+    Run every unclaimed stage, even on a tree it passed on, and keep no pass.
+    default: —
+    task: Turn recording off
+
+--no-prints
+    Record nothing, and skip on no print. Unit proofs still skip on the same tree.
+    default: —
+    task: Turn recording off
+
+--no-units
+    Keep no unit proofs, and skip on none.
+    default: —
+    task: Turn recording off
+
+--parallel
+    Start consecutive unclaimed stages together.
+    default: —
+    task: Run it
+
+--prints-from <tree>
+    For skore proofs fetch: take the prints from this tree rather than from HEAD's.
+    default: HEAD's tree
+    task: Share proofs with CI
+
+--related
+    Run only the test files related to what changed since the last pass.
+    default: —
+    task: Run only the related tests
+
+--seal <tool>
+    A tool a test may run in a directory it made, and still be printed. Repeatable. A sealed tool must run in a directory the test made. A test that starts other tools may keep no print; --explain says when.
+    default: —
+    task: Find out why a file ran; Know when it can be wrong
+
+--select <file>
+    The project's reads: and held_back: tables, for --related. Refused without --related.
+    default: —
+    task: Run only the related tests
+
+--since-tree <tree>
+    Measure change from this tree, for --related and skore changed.
+    default: for a run, the last pass here
+    task: Run only the related tests
+
+--store <dir>
+    Where records are kept.
+    default: <git common dir>/skore (outside git, node_modules/.cache/skore)
+    task: Keep two commands' records apart, or together
