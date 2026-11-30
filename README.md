@@ -145,4 +145,5 @@ test:packed` packs it, installs it into a project of its own, and runs the flow 
 against that install. CI runs both.
 
 To release, raise the version in `packages/cli/package.json`, commit, and push a tag
-`v<version>`. The `release` workflow runs the checks again and publishes to npm.
+`v<version>`. The `release` workflow runs the checks again and stages the version on npm.
+It goes live once a maintainer approves it: `npm stage list`, then `npm stage approve <id>`.

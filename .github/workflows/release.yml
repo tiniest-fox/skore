@@ -1,9 +1,10 @@
-# Publishes `@tiniestfox/skore` to npm when a tag `v<version>` is pushed, `<version>` being the one
-# `packages/cli/package.json` names. It runs the whole chain first, and the flow tests
-# against the packed package, so what is published is what was tested.
+# Stages `@tiniestfox/skore` on npm when a tag `v<version>` is pushed, `<version>` being the
+# one `packages/cli/package.json` names. It runs the whole chain first, and the flow tests
+# against the packed package, so what is staged is what was tested.
 #
-# npm accepts the publish by trusted publishing (this workflow, on npm's side) or by the
-# `NPM_TOKEN` secret, whichever is set up.
+# npm accepts it by trusted publishing: this workflow, named on the package's settings, and
+# allowed only to stage. Nothing is live until a maintainer approves it with their own 2FA
+# (`npm stage approve <id>`). No token is kept anywhere.
 name: release
 
 on:
@@ -39,11 +40,4 @@ jobs:
       # Builds `packages/cli/dist`, the directory published below.
       - run: pnpm test:packed
 
-      - name: Publish
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: |
-          if [ -n "$NODE_AUTH_TOKEN" ]; then
-            echo '//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}' > "$HOME/.npmrc"
-          fi
-          npm publish ./packages/cli/dist --access public --provenance
+      - run: npm stage publish ./packages/cli/dist --access public --provenance

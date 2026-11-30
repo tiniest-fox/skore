@@ -1,6 +1,6 @@
 {
   "name": "skore",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Wrap a test command, and skip every test file already proven.",
   "license": "MIT",
