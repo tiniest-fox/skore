@@ -12,9 +12,10 @@
 // | `SKORE_RECORDING_*`, `NODE_OPTIONS` | the hook, loaded into every Node process the stage starts |
 //
 // **A unit is kept the moment it passes.** `SKORE_UNITS_OUT` names a file of units the store
-// made for this session alone, under the tree's unit key, so a run that fails, times out or is killed keeps every unit it
-// proved, and the next run on the same tree starts where it stopped. `finish` keeps the
-// prints, which need the whole recording, and says what the stages proved.
+// made for this session alone, under the tree's unit key, so a run that fails, times out or
+// is killed keeps every unit it proved, and the next run on the same tree starts where it
+// stopped. `finish` keeps the prints, which need the whole recording, and says what the
+// stages proved.
 //
 // Orkestra's engine hands a check `ORKESTRA_UNITS_PROVEN` and `ORKESTRA_UNITS_OUT` for the
 // same purpose. Where they are set, the units they name are proven too, and

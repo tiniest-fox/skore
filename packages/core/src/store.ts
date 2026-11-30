@@ -1,6 +1,6 @@
 // The file store: one empty file per whole-command pass under `passes/`, one directory of
-// unit files per unit key under `unit-runs/`, one file per name and checkout under `trees/` naming the tree
-// it last passed on there, and up to `PRINTS_PER_UNIT` prints per unit under
+// unit files per unit key under `unit-runs/`, one file per name and checkout under `trees/`
+// naming the tree it last passed on there, and up to `PRINTS_PER_UNIT` prints per unit under
 // `prints/<key>/`, beside `prints/texts/` — the source texts a print's `Code` and `Barrel`
 // inputs were recorded from, by sha, which a later checkout is diffed against. A copy of
 // `prints/` laid out the same way is what `packed` hands out and `adopt` takes in.

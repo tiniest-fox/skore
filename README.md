@@ -131,8 +131,9 @@ its engine, so a project installs them and its lockfile pins them. It reads Orke
 `ORKESTRA_PASSED_TREE`, `ORKESTRA_BASE_COMMIT`, `ORKESTRA_UNITS_PROVEN` and
 `ORKESTRA_UNITS_OUT` when they are set, so a check script can call it in place of the
 engine's runner. Like the engine's runner, it writes each test file to `ORKESTRA_UNITS_OUT`
-as the file passes, so a check the engine kills keeps what it proved. `notes/2026-11/orkestra-adopts-orkatest.md` lists the steps; the notes
-written before the rename call skore by its working name, orkatest.
+as the file passes, so a check the engine kills keeps what it proved.
+`notes/2026-11/orkestra-adopts-orkatest.md` lists the steps; the notes written before the
+rename call skore by its working name, orkatest.
 
 ## Development
 

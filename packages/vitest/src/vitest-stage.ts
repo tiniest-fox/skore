@@ -15,9 +15,9 @@
 //   printed only under a failure's report, trimmed and cut in the middle.
 // - **Proven files are not run again.** The files `SKORE_UNITS_PROVEN` names are left out
 //   of the suite before it runs.
-// - **Each passing file is recorded** in every file `SKORE_UNITS_OUT` names, one path a line, as that file
-//   finishes, one path a line, whole line and newline in one write — so a run that fails or
-//   is killed still keeps what it proved.
+// - **Each passing file is recorded** as that file finishes, in every file `SKORE_UNITS_OUT`
+//   names (one path a line), one path a line, whole line and newline in one write — so a run
+//   that fails or is killed still keeps what it proved.
 // - **Where the run records, the setup file is listed with no project config.** This puts
 //   `setup.ts` first in each resolved project's `setupFiles`, so it claims a test file before
 //   any other setup runs, and adds it alone to that project's `server.fs.allow`: jsdom and
@@ -109,8 +109,8 @@ const say = (text: string): void => {
 }
 
 /**
- * Appends each test file that passes to each of `outs`. Only `passed`: a file with a failing or skipped test
- * is not proven, so it runs again.
+ * Appends each test file that passes to each of `outs`. Only `passed`: a file with a failing
+ * or skipped test is not proven, so it runs again.
  */
 const unitsReporter = (outs: readonly string[]): Reporter => ({
   onTestModuleEnd: (module: TestModule) => {
