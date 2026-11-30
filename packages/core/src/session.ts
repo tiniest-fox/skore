@@ -7,20 +7,23 @@
 // | Variable | What a stage does with it |
 // |---|---|
 // | `SKORE_UNITS_PROVEN` | reads it: the units already proven, one per line. Skip them |
-// | `SKORE_UNITS_OUT` | appends to it: each unit as it passes, one per line, the whole line and its newline in one write |
+// | `SKORE_UNITS_OUT` | appends to each file it names, split by `path.delimiter`: each unit as it passes, one per line, the whole line and its newline in one write |
 // | `SKORE_UNITS_PRINTED` | may read it: the units of `SKORE_UNITS_PROVEN` only a print vouches for, to say how many |
 // | `SKORE_RECORDING_*`, `NODE_OPTIONS` | the hook, loaded into every Node process the stage starts |
 //
-// `finish` keeps what the stages proved however they ended: a run that fails or is killed
-// keeps every unit it wrote, so the next run on the same tree starts where it stopped.
+// **A unit is kept the moment it passes.** `SKORE_UNITS_OUT` names the store's own file of
+// units for the tree, so a run that fails, times out or is killed keeps every unit it
+// proved, and the next run on the same tree starts where it stopped. `finish` keeps the
+// prints, which need the whole recording, and says what the stages proved.
 //
 // Orkestra's engine hands a check `ORKESTRA_UNITS_PROVEN` and `ORKESTRA_UNITS_OUT` for the
-// same purpose. Where they are set, the units they name are proven too, and every unit the
-// stages prove is also written there, so a check that runs skore keeps Orkestra's records.
+// same purpose. Where they are set, the units they name are proven too, and
+// `SKORE_UNITS_OUT` names Orkestra's file as well, so a check that runs skore keeps
+// Orkestra's records as each unit passes, as Orkestra's own runner does.
 
-import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { delimiter, join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { type HookProfile, profilesEnv } from "./hook/profile.ts"
 import { printKey, unitKey } from "./keys.ts"
@@ -56,7 +59,7 @@ export interface Session {
   readonly printed: number
   /** The variables every stage of the session runs with, laid over the run's environment. */
   readonly env: Readonly<Record<string, string>>
-  /** Keep what the stages proved: unit proofs, and a print of each unit recorded surely. */
+  /** Keep a print of each unit the stages proved and recorded surely, and say what they proved. */
   readonly finish: () => Promise<Finished>
 }
 
@@ -123,6 +126,11 @@ export const startSession = async (store: Store, options: SessionOptions): Promi
   writeFileSync(provenFile, [...proven].map((u) => `${u}\n`).join(""))
   writeFileSync(out, "")
   writeFileSync(printedFile, byPrint.map((u) => `${u}\n`).join(""))
+  const outs = [
+    out,
+    ...(units === undefined ? [] : [await store.unitsFile(units)]),
+    ...[variable(env, "ORKESTRA_UNITS_OUT")].filter((path) => path !== undefined),
+  ]
   const before = variable(env, "NODE_OPTIONS")
   const hook = `--import=${pathToFileURL(HOOK).href}`
   const recordingEnv: Record<string, string> =
@@ -139,13 +147,10 @@ export const startSession = async (store: Store, options: SessionOptions): Promi
   const finish = async (): Promise<Finished> => {
     try {
       const proved = completeLines(readFileSync(out, "utf8"))
-      if (units !== undefined) await store.prove(units, proved)
       const unprinted =
         prints === undefined
           ? new Map<string, string>()
           : await store.print(prints, options.root, recording, proved)
-      const outerOut = variable(env, "ORKESTRA_UNITS_OUT")
-      if (outerOut !== undefined) for (const unit of proved) appendFileSync(outerOut, `${unit}\n`)
       return { proved, missed, unprinted }
     } finally {
       rmSync(dir, { recursive: true, force: true })
@@ -157,7 +162,7 @@ export const startSession = async (store: Store, options: SessionOptions): Promi
     printed: byPrint.length,
     env: {
       SKORE_UNITS_PROVEN: provenFile,
-      SKORE_UNITS_OUT: out,
+      SKORE_UNITS_OUT: outs.join(delimiter),
       SKORE_UNITS_PRINTED: printedFile,
       ...recordingEnv,
     },

@@ -5,6 +5,7 @@
 
 import { createHash } from "node:crypto"
 import {
+  appendFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -59,6 +60,14 @@ describe("the store's passes", () => {
     await storeIn(dir).prove("u1", ["a.test.ts"])
     expect(await storeIn(dir).proven("u1")).toEqual(["a.test.ts", "b.test.ts"])
     expect(await storeIn(dir).proven("u2")).toEqual([])
+  })
+
+  it("keeps units a stage appends to the units file, less a last line cut short", async () => {
+    const dir = project()
+    const file = await storeIn(dir).unitsFile("u1")
+    appendFileSync(file, "a.test.ts\n")
+    appendFileSync(file, "b.te")
+    expect(await storeIn(dir).proven("u1")).toEqual(["a.test.ts"])
   })
 })
 

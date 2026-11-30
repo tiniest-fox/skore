@@ -15,9 +15,9 @@
 //   printed only under a failure's report, trimmed and cut in the middle.
 // - **Proven files are not run again.** The files `SKORE_UNITS_PROVEN` names are left out
 //   of the suite before it runs.
-// - **Each passing file is recorded** in `SKORE_UNITS_OUT` as that file finishes, one path
-//   a line, whole line and newline in one write — so a run that fails or is killed still
-//   keeps what it proved.
+// - **Each passing file is recorded** in every file `SKORE_UNITS_OUT` names as that file
+//   finishes, one path a line, whole line and newline in one write — so a run that fails or
+//   is killed still keeps what it proved.
 // - **Where the run records, the setup file is listed with no project config.** This puts
 //   `setup.ts` first in each resolved project's `setupFiles`, so it claims a test file before
 //   any other setup runs, and adds it alone to that project's `server.fs.allow`: jsdom and
@@ -32,7 +32,7 @@
 
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
-import { join, relative, resolve } from "node:path"
+import { delimiter, join, relative, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { stripVTControlCharacters } from "node:util"
 import { cutMiddle, trimmedOutput } from "@skore/core/output"
@@ -109,12 +109,14 @@ const say = (text: string): void => {
 }
 
 /**
- * Appends each test file that passes. Only `passed`: a file with a failing or skipped test
+ * Appends each test file that passes to each of `outs`. Only `passed`: a file with a failing or skipped test
  * is not proven, so it runs again.
  */
-const unitsReporter = (out: string): Reporter => ({
+const unitsReporter = (outs: readonly string[]): Reporter => ({
   onTestModuleEnd: (module: TestModule) => {
-    if (module.state() === "passed") appendFileSync(out, `${relative(ROOT, module.moduleId)}\n`)
+    if (module.state() !== "passed") return
+    const line = `${relative(ROOT, module.moduleId)}\n`
+    for (const out of outs) appendFileSync(out, line)
   },
 })
 
@@ -404,7 +406,7 @@ const runVitest = async (
     reporters: [
       ...asked.filter((name): name is string => typeof name === "string"),
       failures.reporter,
-      ...(out === undefined ? [] : [unitsReporter(out)]),
+      ...(out === undefined ? [] : [unitsReporter(out.split(delimiter))]),
     ],
   })
   let skipped = 0

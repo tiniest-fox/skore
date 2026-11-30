@@ -60,6 +60,11 @@ export interface Store {
   /** The units proven under a unit key, each once. */
   readonly proven: (key: string) => Promise<readonly string[]>
   readonly prove: (key: string, units: readonly string[]) => Promise<void>
+  /**
+   * The file the units under `key` are kept in, its directory made: a stage that appends
+   * each unit to it as the unit passes, whole line and newline in one write, proves it.
+   */
+  readonly unitsFile: (key: string) => Promise<string>
   /** The units whose prints under a print key still hold in the checkout at `cwd`. */
   readonly printed: (key: string, cwd: string) => Promise<readonly string[]>
   /**
@@ -88,10 +93,14 @@ const sha = (bytes: string | Buffer): string => createHash("sha256").update(byte
 const codeOf = (cause: unknown): unknown =>
   typeof cause === "object" && cause !== null && "code" in cause ? cause.code : undefined
 
-/** Each unit once, and none where nothing was ever proven under the key. */
+/**
+ * Each unit once, and none where nothing was ever proven under the key. A last line with no
+ * newline is a write a killed stage cut short, and names no unit.
+ */
 const readUnits = async (path: string): Promise<readonly string[]> => {
   try {
-    return [...new Set((await readFile(path, "utf8")).split("\n").filter((u) => u !== ""))]
+    const lines = (await readFile(path, "utf8")).split("\n").slice(0, -1)
+    return [...new Set(lines.filter((u) => u !== ""))]
   } catch (cause) {
     if (codeOf(cause) === "ENOENT") return []
     throw cause
@@ -583,6 +592,10 @@ export const openStore = (dir: string, machine: Machine = THIS_MACHINE): Store =
       if (proved.length === 0) return
       await mkdir(units, { recursive: true })
       await appendFile(join(units, key), proved.map((u) => `${u}\n`).join(""))
+    },
+    unitsFile: async (key) => {
+      await mkdir(units, { recursive: true })
+      return join(units, key)
     },
     printed: async (key, cwd) => {
       const at = join(places.prints, key)
