@@ -115,10 +115,11 @@ There are two kinds of plugin:
 
 ## With Orkestra
 
-orkatest reads Orkestra's `ORKESTRA_PASSED_TREE`, `ORKESTRA_BASE_COMMIT`,
-`ORKESTRA_UNITS_PROVEN` and `ORKESTRA_UNITS_OUT` when they are set, so a check script can
-call it in place of Orkestra's stage runner. `notes/2026-11/extraction.md` lists the steps
-to switch Orkestra over.
+orkatest is the stage runner, recording hook and unit proofs that Orkestra is moving out of
+its engine, so a project installs them and its lockfile pins them. It reads Orkestra's
+`ORKESTRA_PASSED_TREE`, `ORKESTRA_BASE_COMMIT`, `ORKESTRA_UNITS_PROVEN` and
+`ORKESTRA_UNITS_OUT` when they are set, so a check script can call it in place of the
+engine's runner. `notes/2026-11/orkestra-adopts-orkatest.md` lists the steps.
 
 ## Development
 
