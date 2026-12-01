@@ -223,6 +223,74 @@
             The run stops at the first stage that fails, unless
             <a class="optlink" href="#opt-keep-going"><code>--keep-going</code></a> is given.
           </p>
+          <h3 id="runners">Which test runners it wraps</h3>
+          <p>
+            skore has one runner plugin, for vitest. Every other test runner, such as jest, mocha,
+            node --test or playwright, runs as a stage no plugin claims. The two are proven and
+            skipped differently.
+          </p>
+          <p>
+            <strong>vitest: test file by test file.</strong> The vitest plugin claims a stage whose
+            text starts with the word vitest: <code>skore -- vitest run</code>, or a pnpm script
+            whose text, or one part of whose <code>&amp;&amp;</code> chain, starts with vitest. A
+            stage that starts vitest any other way, such as npx vitest or pnpm exec vitest, is not
+            claimed.
+          </p>
+          <ul>
+            <li>
+              It runs the project's own vitest, 4 or 5, resolved from the package's directory,
+              through vitest's Node API. It runs once, never in watch mode.
+            </li>
+            <li>
+              It leaves every test file already proven out of the suite, and keeps a unit proof for
+              each file the moment that file passes.
+            </li>
+            <li>
+              The recording hook loads into every Node process of the stage and makes a print for
+              each test file, so a test file is skipped on a changed tree too. skore lists its own
+              setup file first in each vitest project's setupFiles, which tells the hook where each
+              test file starts and ends.
+            </li>
+            <li>
+              Its records are kept under a label.
+              <a class="optlink" href="#opt-related"><code>--related</code></a
+              >, <a class="optlink" href="#opt-explain"><code>--explain</code></a
+              >, <a class="optlink" href="#opt-seal"><code>--seal</code></a> and
+              <a class="optlink" href="#opt-label"><code>--label</code></a> apply to it, and
+              <a class="optlink" href="#opt-keep-going"><code>--keep-going</code></a> runs it after
+              a failure.
+            </li>
+            <li>A reporter the command names still runs, beside skore's own.</li>
+          </ul>
+          <p>
+            <strong>Any other runner: the whole stage.</strong> A stage no plugin claims runs as
+            written in its directory, with the package's and the root's node_modules/.bin on PATH.
+          </p>
+          <ul>
+            <li>
+              It keeps a pass when it passes, under the tree, the stage's directory and command, the
+              platform. On this exact tree it is skipped whole; on any other tree it runs whole.
+            </li>
+            <li>
+              It keeps no unit proofs and no prints, so a run that fails or is killed keeps nothing
+              of it, and any change to the tree runs every one of its tests again.
+            </li>
+            <li>
+              The recording hook does not load into it.
+              <a class="optlink" href="#opt-related"><code>--related</code></a
+              >, <a class="optlink" href="#opt-explain"><code>--explain</code></a
+              >, <a class="optlink" href="#opt-seal"><code>--seal</code></a> and
+              <a class="optlink" href="#opt-label"><code>--label</code></a> do not apply to it, and
+              <a class="optlink" href="#opt-keep-going"><code>--keep-going</code></a> does not run
+              it after a failure.
+            </li>
+            <li>
+              <a class="optlink" href="#opt-parallel"><code>--parallel</code></a> starts consecutive
+              ones together, and
+              <a class="optlink" href="#opt-no-pass-cache"><code>--no-pass-cache</code></a> runs it
+              on every tree.
+            </li>
+          </ul>
           <h3>What it prints</h3>
           <pre
             class="term"
