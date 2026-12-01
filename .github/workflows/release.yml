@@ -27,6 +27,11 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
+      # The `rspec` the rspec flow tests run, as the Gemfile.lock pins it.
+      - run: bundle install
+        env:
+          BUNDLE_FROZEN: "true"
+
       - name: Check the tag names the package's version
         run: |
           version=$(node -p 'require("./packages/cli/package.json").version')

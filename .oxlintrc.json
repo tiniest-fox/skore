@@ -108,6 +108,24 @@
       "excludeFiles": ["**/*.test.ts"]
     },
     {
+      "files": ["packages/rspec/src/**/*.ts"],
+      "rules": {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["@skore/vitest", "@skore/vitest/*", "vitest", "vitest/*", "yaml"],
+                "allowTypeImports": true,
+                "message": "The rspec plugin loads into every run of the CLI, in a Ruby project that may have no vitest. Import only Node's built-ins and @skore/core. Its Ruby half, rspec-units.rb, runs inside the project's RSpec and requires nothing of skore's."
+              }
+            ]
+          }
+        ]
+      },
+      "excludeFiles": ["**/*.test.ts"]
+    },
+    {
       "files": [
         "packages/cli/src/**/*.ts",
         "packages/cli/build.ts",

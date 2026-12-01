@@ -122,7 +122,7 @@ export const run = async (stages: readonly Stage[], options: RunOptions): Promis
       units: options.units,
       prints: options.prints,
       sealed: options.sealed,
-      profiles: options.plugins.map((p) => p.profile),
+      profiles: options.plugins.flatMap((p) => p.profile ?? []),
       explain: options.explain,
     })
     sessions.set(label, made)

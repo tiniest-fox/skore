@@ -68,8 +68,11 @@ export interface RunContext {
 
 export interface RunnerPlugin {
   readonly name: string
-  /** What the recording hook needs to know about this plugin's runner. */
-  readonly profile: HookProfile
+  /**
+   * What the recording hook needs to know about this plugin's runner. A plugin whose runner
+   * is not Node names none: the hook cannot load into it, so it keeps unit proofs only.
+   */
+  readonly profile?: HookProfile
   readonly claims: (stage: Stage) => boolean
   /**
    * What decides which test files a stage runs and how, as text: the default label its

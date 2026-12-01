@@ -1,0 +1,16 @@
+{
+  "name": "@skore/rspec",
+  "version": "0.1.0",
+  "description": "The skore runner plugin for RSpec.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    "./*": {
+      "types": "./src/*.ts",
+      "default": "./src/*.ts"
+    }
+  },
+  "dependencies": {
+    "@skore/core": "workspace:*"
+  }
+}

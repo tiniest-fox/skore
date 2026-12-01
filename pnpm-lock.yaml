@@ -41,6 +41,9 @@ importers:
       '@skore/core':
         specifier: workspace:*
         version: link:../core
+      '@skore/rspec':
+        specifier: workspace:*
+        version: link:../rspec
       '@skore/vitest':
         specifier: workspace:*
         version: link:../vitest
@@ -50,6 +53,12 @@ importers:
         version: 0.28.1
 
   packages/core: {}
+
+  packages/rspec:
+    dependencies:
+      '@skore/core':
+        specifier: workspace:*
+        version: link:../core
 
   packages/vitest:
     dependencies:

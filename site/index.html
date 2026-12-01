@@ -133,7 +133,8 @@
               <dt>claimed stage</dt>
               <dd>
                 A stage a runner plugin runs test file by test file. The vitest plugin claims
-                vitest. A stage no plugin claims, such as oxlint or tsc, runs whole.
+                vitest, and the rspec plugin claims rspec. A stage no plugin claims, such as oxlint
+                or tsc, runs whole.
               </dd>
             </div>
             <div id="g-unit-proof">
@@ -195,6 +196,10 @@
           <ul>
             <li>Node 24 or later.</li>
             <li>The vitest plugin needs vitest 4 or 5.</li>
+            <li>
+              The rspec plugin needs RSpec 3. skore itself still needs Node 24, even in a Ruby
+              project.
+            </li>
             <li>npm has one package, @tiniestfox/skore, with no dependencies.</li>
           </ul>
           <h3>Wrap the command</h3>
@@ -213,7 +218,7 @@
           </p>
           <p>
             A runner plugin claims a stage it can run test file by test file. The vitest plugin
-            claims vitest.
+            claims vitest, and the rspec plugin claims rspec.
           </p>
           <p>
             A stage no plugin claims, such as oxlint or tsc, runs whole, and is skipped whole when
@@ -225,9 +230,9 @@
           </p>
           <h3 id="runners">Which test runners it wraps</h3>
           <p>
-            skore has one runner plugin, for vitest. Every other test runner, such as jest, mocha,
-            node --test or playwright, runs as a stage no plugin claims. The two are proven and
-            skipped differently.
+            skore has two runner plugins, for vitest and for RSpec. Every other test runner, such as
+            jest, mocha, node --test or playwright, runs as a stage no plugin claims. The three are
+            proven and skipped differently.
           </p>
           <p>
             <strong>vitest: test file by test file.</strong> The vitest plugin claims a stage whose
@@ -263,6 +268,46 @@
             <li>A reporter the command names still runs, beside skore's own.</li>
           </ul>
           <p>
+            <strong>RSpec: spec file by spec file, on the same tree only.</strong> The rspec plugin
+            claims a stage whose text starts with rspec or bundle exec rspec:
+            <code>skore -- bundle exec rspec</code>. A stage that starts RSpec any other way, such
+            as bin/rspec or rake spec, is not claimed, and neither is one that passes --bisect.
+          </p>
+          <ul>
+            <li>
+              It runs the command as written, in sh, with a Ruby file of skore's added to SPEC_OPTS
+              as --require, after the project's own options.
+            </li>
+            <li>
+              That file takes every spec file already proven out of RSpec's files to run. Where
+              every file is proven, RSpec ends before it loads any spec file.
+            </li>
+            <li>
+              It keeps a unit proof for each spec file the moment every example RSpec ran in it has
+              passed. A file with a failing, pending or skipped example, or a hook that failed
+              outside an example, is not proven, and neither is a file that failed to load or a dry
+              run.
+            </li>
+            <li>
+              It keeps no prints: the recording hook loads only into Node, so any change to the tree
+              runs every spec file again.
+            </li>
+            <li>
+              Its records are kept under a label, which leaves out --format, --out and the color
+              options, and keeps --seed, --order, --tag and the files.
+              <a class="optlink" href="#opt-label"><code>--label</code></a> applies to it, and
+              <a class="optlink" href="#opt-keep-going"><code>--keep-going</code></a> runs it after
+              a failure. <a class="optlink" href="#opt-explain"><code>--explain</code></a> names
+              each spec file that ran, and says it keeps no print.
+              <a class="optlink" href="#opt-related"><code>--related</code></a> and
+              <a class="optlink" href="#opt-seal"><code>--seal</code></a> do not apply to it.
+            </li>
+            <li>
+              It prints the same lines as the vitest plugin, with spec files in place of test files.
+              A failure prints what RSpec printed, less its timing line.
+            </li>
+          </ul>
+          <p>
             <strong>Any other runner: the whole stage.</strong> A stage no plugin claims runs as
             written in its directory, with the package's and the root's node_modules/.bin on PATH.
           </p>
@@ -294,7 +339,7 @@
           <h3>What it prints</h3>
           <pre
             class="term"
-          ><span class="ln cm"># a claimed stage, as it starts and as it passes</span><span class="ln">→ &lt;command&gt;</span><span class="ln">✓ &lt;command&gt; — test files: &lt;N&gt; ran, &lt;M&gt; already proven (&lt;K&gt; by print)</span><span class="ln cm"># an unclaimed stage, skipped</span><span class="ln">✓ &lt;command&gt; — passed on this tree before</span><span class="ln cm"># an unclaimed stage, run and passed</span><span class="ln">✓ &lt;command&gt;</span></pre>
+          ><span class="ln cm"># a claimed stage, as it starts and as it passes</span><span class="ln">→ &lt;command&gt;</span><span class="ln">✓ &lt;command&gt; — test files: &lt;N&gt; ran, &lt;M&gt; already proven (&lt;K&gt; by print)</span><span class="ln cm"># an rspec stage, as it passes</span><span class="ln">✓ &lt;command&gt; — spec files: &lt;N&gt; ran, &lt;M&gt; already proven</span><span class="ln cm"># an unclaimed stage, skipped</span><span class="ln">✓ &lt;command&gt; — passed on this tree before</span><span class="ln cm"># an unclaimed stage, run and passed</span><span class="ln">✓ &lt;command&gt;</span></pre>
           <p>
             The parenthesis appears only when some skipped files were vouched for by a print alone.
             A stage that fails prints its own output instead, and the run stops there. Under
