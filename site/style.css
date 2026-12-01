@@ -22,13 +22,13 @@ body {
   margin: 0;
 }
 
-/* Three columns on a desk: the task index, the page, and /llms.txt beside it. */
+/* Two columns on a desk: the task index and the page. */
 .shell {
   display: grid;
-  grid-template-columns: 180px minmax(0, 1fr) minmax(300px, 360px);
-  grid-template-areas: "index main llms";
+  grid-template-columns: 180px minmax(0, 1fr);
+  grid-template-areas: "index main";
   gap: 40px;
-  max-width: 1360px;
+  max-width: 1020px;
   margin: 0 auto;
   padding: 40px 40px 96px;
 }
@@ -48,43 +48,6 @@ main {
   grid-area: main;
   min-width: 0;
   max-width: 720px;
-}
-
-.llms {
-  grid-area: llms;
-  min-width: 0;
-  max-width: 720px;
-  position: sticky;
-  top: 32px;
-  align-self: start;
-  max-height: calc(100vh - 64px);
-  overflow: auto;
-  border-left: 1px solid var(--rule);
-  padding-left: 24px;
-  font-family: var(--mono);
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--dim);
-}
-
-.llms-head {
-  margin: 0 0 8px;
-  color: var(--faint);
-}
-
-.llms-head a {
-  color: var(--faint);
-}
-
-.llms pre {
-  margin: 0;
-  font: inherit;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.llms pre a {
-  color: var(--ink);
 }
 
 .index {
@@ -333,29 +296,11 @@ code {
   color: var(--faint);
 }
 
-@media (max-width: 1099px) {
-  .shell {
-    grid-template-columns: 180px minmax(0, 1fr);
-    grid-template-areas: "index main" "index llms";
-  }
-
-  .llms {
-    position: static;
-    max-height: none;
-    overflow: visible;
-    border-left: 0;
-    padding-left: 0;
-    border-top: 1px solid var(--rule);
-    padding-top: 24px;
-  }
-}
-
-/* A phone: one column, the index a closed "Tasks" disclosure, /llms.txt below the page, and
-   every table stacked. */
+/* A phone: one column, the index a closed "Tasks" disclosure, and every table stacked. */
 @media (max-width: 759px) {
   .shell {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "main" "llms";
+    grid-template-areas: "main";
     gap: 32px;
     padding: 20px 16px 64px;
   }
