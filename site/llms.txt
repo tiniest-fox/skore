@@ -63,6 +63,25 @@ A stage no plugin claims, such as oxlint or tsc, runs whole, and is skipped whol
 
 The run stops at the first stage that fails, unless `--keep-going` is given.
 
+### Which test runners it wraps
+
+skore has one runner plugin, for vitest. Every other test runner, such as jest, mocha, node --test or playwright, runs as a stage no plugin claims. The two are proven and skipped differently.
+
+vitest: test file by test file. The vitest plugin claims a stage whose text starts with the word vitest: `skore -- vitest run`, or a pnpm script whose text, or one part of whose && chain, starts with vitest. A stage that starts vitest any other way, such as npx vitest or pnpm exec vitest, is not claimed.
+
+- It runs the project's own vitest, 4 or 5, resolved from the package's directory, through vitest's Node API. It runs once, never in watch mode.
+- It leaves every test file already proven out of the suite, and keeps a unit proof for each file the moment that file passes.
+- The recording hook loads into every Node process of the stage and makes a print for each test file, so a test file is skipped on a changed tree too. skore lists its own setup file first in each vitest project's setupFiles, which tells the hook where each test file starts and ends.
+- Its records are kept under a label. `--related`, `--explain`, `--seal` and `--label` apply to it, and `--keep-going` runs it after a failure.
+- A reporter the command names still runs, beside skore's own.
+
+Any other runner: the whole stage. A stage no plugin claims runs as written in its directory, with the package's and the root's node_modules/.bin on PATH.
+
+- It keeps a pass when it passes, under the tree, the stage's directory and command, the platform. On this exact tree it is skipped whole; on any other tree it runs whole.
+- It keeps no unit proofs and no prints, so a run that fails or is killed keeps nothing of it, and any change to the tree runs every one of its tests again.
+- The recording hook does not load into it. `--related`, `--explain`, `--seal` and `--label` do not apply to it, and `--keep-going` does not run it after a failure.
+- `--parallel` starts consecutive ones together, and `--no-pass-cache` runs it on every tree.
+
 ### What it prints
 
     # a claimed stage, as it starts and as it passes
