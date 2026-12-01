@@ -830,20 +830,6 @@
           </div>
         </section>
       </main>
-      <aside class="llms" aria-label="llms.txt">
-        <p class="llms-head"><a href="llms.txt">GET /llms.txt</a> · text/plain</p>
-        <pre
-          id="llms-text"
-        >The same content as plain text is at <a href="llms.txt">/llms.txt</a>.</pre>
-      </aside>
     </div>
-    <script>
-      fetch("llms.txt")
-        .then((r) => (r.ok ? r.text() : Promise.reject(r.status)))
-        .then((t) => {
-          document.getElementById("llms-text").textContent = t
-        })
-        .catch(() => {})
-    </script>
   </body>
 </html>

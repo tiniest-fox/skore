@@ -196,6 +196,12 @@ Dokploy builds and serves it, set up once by hand:
 1. Create an application from the GitHub repository `tiniest-fox/skore`, branch `main`.
 2. Set the build type to Dockerfile, the Dockerfile path to `site/Dockerfile`, and the
    Docker context path to `.`.
+
+   > **Warning:** Dokploy saves the build-type fields only through the Save button of the
+   > build-type section itself. If Docker Context Path is left empty, Dokploy uses `site/` as
+   > the build context, and the build fails with `"/.git": not found` and
+   > `transferring context: 2B`.
+
 3. Turn on automatic deploy, so every push to `main` deploys, whatever it changed.
 4. Add the domain `skore.tiniestfox.com` on container port 80, with HTTPS.
 5. Point a DNS record for `skore.tiniestfox.com` at the Dokploy server.
