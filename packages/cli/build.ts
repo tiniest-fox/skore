@@ -39,7 +39,7 @@ const MANIFEST = {
   description: field("description"),
   license: "MIT",
   repository: { type: "git", url: "git+https://github.com/tiniest-fox/skore.git" },
-  homepage: "https://github.com/tiniest-fox/skore#readme",
+  homepage: "https://skore.tiniestfox.com",
   keywords: ["vitest", "test", "cache", "skip", "ci"],
   type: "module",
   bin: { skore: "skore.mjs" },
