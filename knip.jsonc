@@ -26,7 +26,7 @@
       "project": ["src/**/*.ts", "bin/*.js", "*.ts"],
     },
   },
-  // Ruby's, which the rspec flows run where the machine has it: no package provides it.
+  // The rspec flows' RSpec, which `bundle install` installs from the Gemfile, not npm.
   "ignoreBinaries": ["rspec"],
   // Every package exports `./*`, so every source file is an entry; check their exports too.
   "includeEntryExports": true,

@@ -170,11 +170,14 @@ rename call skore by its working name, orkatest.
 
 ```bash
 pnpm install
-pnpm verify   # fmt:check, check, lint, knip, test
+bundle install   # the rspec gem, for the rspec flow tests
+pnpm verify      # fmt:check, check, lint, knip, test
 ```
 
-Node 24 or later. The packages run from source with Node's type stripping, so there is no
-build step for development.
+Node 24 or later, and Ruby with the `rspec` gem that the `Gemfile` pins: the rspec flow
+tests run the `rspec` on `PATH`, and fail without one. `mise.toml` names the versions CI
+uses, and `mise run install` runs both installs. The packages run from source with Node's
+type stripping, so there is no build step for development.
 
 `pnpm build` bundles the published package into `packages/cli/dist/`, and `pnpm
 test:packed` packs it, installs it into a project of its own, and runs the flow tests

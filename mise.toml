@@ -1,10 +1,12 @@
 [tools]
 node = "26.7.0"
 pnpm = "12.8.1"
+# The rspec flow tests need Ruby, and the `rspec` gem that the Gemfile pins.
+ruby = "4.0.1"
 
 [tasks.install]
-description = "Install dependencies from the lockfile"
-run = "pnpm install --frozen-lockfile"
+description = "Install dependencies from the lockfiles"
+run = ["pnpm install --frozen-lockfile", "bundle install"]
 
 [tasks.verify]
 description = "fmt:check -> check -> lint -> knip -> test (all must pass, zero warnings)"

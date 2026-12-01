@@ -27,10 +27,15 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # node and pnpm come from mise.toml, so the versions live in one place.
+      # node, pnpm and Ruby come from mise.toml, so the versions live in one place.
       - uses: jdx/mise-action@v4
 
       - run: pnpm install --frozen-lockfile
+
+      # The `rspec` the rspec flow tests run, as the Gemfile.lock pins it.
+      - run: bundle install
+        env:
+          BUNDLE_FROZEN: "true"
 
       # Every vitest run makes its temp folders in one directory of its own and removes it
       # (`test/support/run-tmpdir.ts`). An entry the checks add here is a test, or skore

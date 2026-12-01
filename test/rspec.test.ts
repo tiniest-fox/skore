@@ -1,14 +1,13 @@
-// The CLI on an RSpec stage, against the RSpec on this machine's `PATH`. Where there is
-// none, these cases are skipped: CI's runner has Ruby but not the `rspec` gem.
+// The CLI on an RSpec stage, against the RSpec on this machine's `PATH`: the `rspec` that
+// `bundle install` installs from the repository's Gemfile. Where there is none, these cases
+// fail rather than skip, so a run that lost its Ruby says so.
 
 import { spawnSync } from "node:child_process"
 import { mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { describe, expect, it } from "vitest"
+import { beforeAll, describe, expect, it } from "vitest"
 import { lines, project, skore } from "./support/project.ts"
-
-const hasRSpec = spawnSync("rspec", ["--version"], { encoding: "utf8" }).status === 0
 
 /** A spec file that notes it was loaded, then runs `body` as one example. */
 const specFile = (name: string, body: string): string => `File.write("ran", "${name}\\n", mode: "a")
@@ -19,7 +18,12 @@ end
 
 const PASSES = "expect(1).to eq 1"
 
-describe.skipIf(!hasRSpec)("skore, on an rspec stage", () => {
+describe("skore, on an rspec stage", () => {
+  beforeAll(() => {
+    if (spawnSync("rspec", ["--version"]).status !== 0)
+      throw new Error("No `rspec` on PATH: run `bundle install` (or `mise run install`) first.")
+  })
+
   it("records each file whose examples all passed, and leaves it out of the next run", () => {
     const dir = project(
       {
