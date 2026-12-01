@@ -5,7 +5,7 @@ extracted from Orkestra's check caching so it can run without Orkestra: the scor
 orchestra plays from, and the score your work has already earned.
 
 ```bash
-pnpm add -D @tiniestfox/skore # Node 24 or later; vitest 4 or 5 for the vitest plugin
+pnpm add -D @tiniestfox/skore # Node 24 or later; vitest 4 or 5 for the vitest plugin; RSpec 3 for the rspec plugin
 ```
 
 ```bash
@@ -128,22 +128,32 @@ skip nothing on a Linux runner.
 
 ## Packages
 
-npm has one package, `@tiniestfox/skore`, with no dependencies: a bundle of the three workspace
-packages below. In this repository they are kept apart:
+npm has one package, `@tiniestfox/skore`, with no dependencies: a bundle of the four workspace
+packages below, and the rspec plugin's Ruby file beside it. In this repository they are kept
+apart:
 
 | Package         | Contents                                                                                                                                    |
 | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
 | `@skore/core`   | the recording hook, prints, the store, keys, the tree hash, sessions, and the plugin interfaces. No runtime dependencies.                   |
 | `@skore/vitest` | the vitest runner plugin: its setup file, the process that runs vitest through its Node API, the failure report, and `--related` selection. |
+| `@skore/rspec`  | the RSpec runner plugin, and `rspec-units.rb`, the file it has the project's RSpec require. Unit proofs only.                               |
 | `skore`         | the CLI: the pnpm resolver, unclaimed stages, the run loop, and `proofs`.                                                                   |
 
 There are two kinds of plugin:
 
 - A **resolver** expands one command into stages, as the pnpm resolver turns `pnpm test`
   into the parts of that script.
-- A **runner plugin** claims a stage it can run test file by test file. It declares a
-  `HookProfile`, which tells the recording hook which processes are its runner and its
-  workers.
+- A **runner plugin** claims a stage it can run test file by test file. Where its runner is
+  Node, it declares a `HookProfile`, which tells the recording hook which processes are its
+  runner and its workers. A plugin whose runner is not Node declares none, and keeps unit
+  proofs only.
+
+The rspec plugin claims `rspec` and `bundle exec rspec`, and has RSpec require
+`rspec-units.rb` through `SPEC_OPTS`. That file takes the proven spec files out of RSpec's
+`files_to_run`, ends the process before any spec file loads when every one is proven, and
+records each spec file the moment every example RSpec ran in it has passed. RSpec runs in
+Ruby, where the recording hook cannot load, so the plugin keeps no prints, and a Ruby project
+still needs Node 24 to run skore.
 
 ## With Orkestra
 

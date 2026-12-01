@@ -10,6 +10,9 @@
 // - `vitest-stage.mjs`, the process that runs the project's vitest through its Node API;
 // - `setup.mjs`, the setup file vitest loads into each worker.
 //
+// And one file copied as it is: `rspec-units.rb`, which the rspec plugin has the project's
+// RSpec require. The plugin finds it beside the bundle, by the same name as in its source.
+//
 // vitest and esbuild stay out: both are the project's own, found from its root at run time.
 
 import { chmodSync, copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
@@ -40,10 +43,10 @@ const MANIFEST = {
   license: "MIT",
   repository: { type: "git", url: "git+https://github.com/tiniest-fox/skore.git" },
   homepage: "https://skore.tiniestfox.com",
-  keywords: ["vitest", "test", "cache", "skip", "ci"],
+  keywords: ["vitest", "rspec", "test", "cache", "skip", "ci"],
   type: "module",
   bin: { skore: "skore.mjs" },
-  files: ["*.mjs"],
+  files: ["*.mjs", "*.rb"],
   engines: field("engines"),
   // The vitest plugin runs the project's own vitest; a project without one still runs
   // its other stages.
@@ -74,5 +77,6 @@ const cli = join(OUT, "skore.mjs")
 writeFileSync(cli, `#!/usr/bin/env node\n${readFileSync(cli, "utf8")}`)
 chmodSync(cli, 0o755)
 writeFileSync(join(OUT, "package.json"), `${JSON.stringify(MANIFEST, undefined, 2)}\n`)
+copyFileSync(join(ROOT, "packages", "rspec", "src", "rspec-units.rb"), join(OUT, "rspec-units.rb"))
 copyFileSync(join(ROOT, "README.md"), join(OUT, "README.md"))
 copyFileSync(join(ROOT, "LICENSE"), join(OUT, "LICENSE"))

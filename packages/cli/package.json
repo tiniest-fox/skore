@@ -19,6 +19,7 @@
   },
   "dependencies": {
     "@skore/core": "workspace:*",
+    "@skore/rspec": "workspace:*",
     "@skore/vitest": "workspace:*"
   },
   "devDependencies": {

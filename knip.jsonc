@@ -17,11 +17,17 @@
       "entry": ["src/setup.ts", "src/vitest-stage.ts", "src/plugin.ts", "src/**/*.test.ts"],
       "project": ["src/**/*.ts"],
     },
+    "packages/rspec": {
+      "entry": ["src/plugin.ts", "src/**/*.test.ts"],
+      "project": ["src/**/*.ts"],
+    },
     "packages/cli": {
       "entry": ["bin/skore.js", "build.ts", "test-packed.ts", "src/main.ts", "src/**/*.test.ts"],
       "project": ["src/**/*.ts", "bin/*.js", "*.ts"],
     },
   },
+  // Ruby's, which the rspec flows run where the machine has it: no package provides it.
+  "ignoreBinaries": ["rspec"],
   // Every package exports `./*`, so every source file is an entry; check their exports too.
   "includeEntryExports": true,
   "ignoreExportsUsedInFile": true,

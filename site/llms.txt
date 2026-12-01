@@ -15,7 +15,7 @@ Tasks: 1. Run it · 2. Find out why a file ran · 3. Share proofs with CI · 4. 
 
 - tree: The checkout's files as git write-tree would hash them: committed or not, untracked included, ignored files left out.
 - stage: One command of a run. A resolver expands each command into stages: the pnpm resolver turns pnpm test into the parts of that script.
-- claimed stage: A stage a runner plugin runs test file by test file. The vitest plugin claims vitest. A stage no plugin claims, such as oxlint or tsc, runs whole.
+- claimed stage: A stage a runner plugin runs test file by test file. The vitest plugin claims vitest, and the rspec plugin claims rspec. A stage no plugin claims, such as oxlint or tsc, runs whole.
 - unit proof: Skips a test file when it passed on this exact tree before. Kept under the tree, the label, the platform.
 - pass: Skips a whole stage no plugin claims when it passed on this exact tree before. Kept under the tree, the stage's directory and command, the platform.
 - print: Skips a test file when nothing it depended on has changed, on any tree. Kept under the label, the OS and architecture, the sealed tools.
@@ -33,6 +33,7 @@ Install it, wrap the test command, and read what it prints.
 
 - Node 24 or later.
 - The vitest plugin needs vitest 4 or 5.
+- The rspec plugin needs RSpec 3. skore itself still needs Node 24, even in a Ruby project.
 - npm has one package, @tiniestfox/skore, with no dependencies.
 
 ### Wrap the command
@@ -57,7 +58,7 @@ The whole synopsis:
 
 A resolver expands one command into stages: the pnpm resolver turns pnpm test into the parts of that script.
 
-A runner plugin claims a stage it can run test file by test file. The vitest plugin claims vitest.
+A runner plugin claims a stage it can run test file by test file. The vitest plugin claims vitest, and the rspec plugin claims rspec.
 
 A stage no plugin claims, such as oxlint or tsc, runs whole, and is skipped whole when it passed on this exact tree before.
 
@@ -65,7 +66,7 @@ The run stops at the first stage that fails, unless `--keep-going` is given.
 
 ### Which test runners it wraps
 
-skore has one runner plugin, for vitest. Every other test runner, such as jest, mocha, node --test or playwright, runs as a stage no plugin claims. The two are proven and skipped differently.
+skore has two runner plugins, for vitest and for RSpec. Every other test runner, such as jest, mocha, node --test or playwright, runs as a stage no plugin claims. The three are proven and skipped differently.
 
 vitest: test file by test file. The vitest plugin claims a stage whose text starts with the word vitest: `skore -- vitest run`, or a pnpm script whose text, or one part of whose && chain, starts with vitest. A stage that starts vitest any other way, such as npx vitest or pnpm exec vitest, is not claimed.
 
@@ -74,6 +75,15 @@ vitest: test file by test file. The vitest plugin claims a stage whose text star
 - The recording hook loads into every Node process of the stage and makes a print for each test file, so a test file is skipped on a changed tree too. skore lists its own setup file first in each vitest project's setupFiles, which tells the hook where each test file starts and ends.
 - Its records are kept under a label. `--related`, `--explain`, `--seal` and `--label` apply to it, and `--keep-going` runs it after a failure.
 - A reporter the command names still runs, beside skore's own.
+
+RSpec: spec file by spec file, on the same tree only. The rspec plugin claims a stage whose text starts with rspec or bundle exec rspec: `skore -- bundle exec rspec`. A stage that starts RSpec any other way, such as bin/rspec or rake spec, is not claimed, and neither is one that passes --bisect.
+
+- It runs the command as written, in sh, with a Ruby file of skore's added to SPEC_OPTS as --require, after the project's own options.
+- That file takes every spec file already proven out of RSpec's files to run. Where every file is proven, RSpec ends before it loads any spec file.
+- It keeps a unit proof for each spec file the moment every example RSpec ran in it has passed. A file with a failing, pending or skipped example, or a hook that failed outside an example, is not proven, and neither is a file that failed to load or a dry run.
+- It keeps no prints: the recording hook loads only into Node, so any change to the tree runs every spec file again.
+- Its records are kept under a label, which leaves out --format, --out and the color options, and keeps --seed, --order, --tag and the files. `--label` applies to it, and `--keep-going` runs it after a failure. `--explain` names each spec file that ran, and says it keeps no print. `--related` and `--seal` do not apply to it.
+- It prints the same lines as the vitest plugin, with spec files in place of test files. A failure prints what RSpec printed, less its timing line.
 
 Any other runner: the whole stage. A stage no plugin claims runs as written in its directory, with the package's and the root's node_modules/.bin on PATH.
 
@@ -87,6 +97,8 @@ Any other runner: the whole stage. A stage no plugin claims runs as written in i
     # a claimed stage, as it starts and as it passes
     → <command>
     ✓ <command> — test files: <N> ran, <M> already proven (<K> by print)
+    # an rspec stage, as it passes
+    ✓ <command> — spec files: <N> ran, <M> already proven
     # an unclaimed stage, skipped
     ✓ <command> — passed on this tree before
     # an unclaimed stage, run and passed

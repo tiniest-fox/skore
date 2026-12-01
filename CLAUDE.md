@@ -21,20 +21,24 @@ in that repository.
 | ----------------- | --------------------------------------------------------------------------------------------------- |
 | `packages/core`   | the CLI process, except `src/hook/`, which runs inside every Node process of the project's test run |
 | `packages/vitest` | the CLI process, except `src/setup.ts` and `src/vitest-stage.ts`, which run in the project's vitest |
+| `packages/rspec`  | the CLI process, except `src/rspec-units.rb`, which runs inside the project's RSpec, in Ruby        |
 | `packages/cli`    | the CLI process                                                                                     |
 
 **Code that runs inside the project's processes imports nothing of ours.** The hook and
 the vitest setup file load into a project whose `node_modules` has no `@skore/*`, so an
 import there breaks every run. oxlint enforces this, as it enforces that
 `packages/core/src/recording/` touches neither the file system nor child processes. A new
-directory inherits none of those rules: add its own to `.oxlintrc.json`.
+directory inherits none of those rules: add its own to `.oxlintrc.json`. Nothing checks
+`packages/rspec/src/rspec-units.rb`, which runs in the project's Ruby: it requires nothing,
+and uses only what RSpec has already loaded.
 
 **The packages run from source with Node's type stripping; npm gets a bundle.** Imports
 name `.ts` files, and only erasable TypeScript works, which `erasableSyntaxOnly` checks.
 `packages/cli/build.ts` bundles every file a run hands to another process into
-`packages/cli/dist/`. A new such file needs an entry there, and a path chosen by
-`import.meta.url`'s extension, as `packages/core/src/paths.ts` does: from a bundle, a
-`.ts` path is a file the package does not ship. `pnpm test:packed` is what catches it.
+`packages/cli/dist/`, and copies `rspec-units.rb` there as it is. A new such file needs an
+entry there, and a path chosen by `import.meta.url`'s extension, as
+`packages/core/src/paths.ts` does: from a bundle, a `.ts` path is a file the package does
+not ship. A file that is not TypeScript keeps its name in both places. `pnpm test:packed` is what catches it.
 
 **Raise `RECORDING_FORMAT` (`packages/core/src/recording/types.ts`) whenever the hook
 starts accepting something it used to doubt.** A print is trusted on any tree, so a print
