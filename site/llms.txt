@@ -186,7 +186,7 @@ The report above shows both ways a file runs: a print that no longer held, and a
 
 `--seal <tool>`: a tool a test may run in a directory it made, and still be printed. Repeatable. A sealed tool must run in a directory the test made. A test that starts other tools may keep no print; `--explain` says when.
 
-An `sh` or `bash` the test starts, through `exec`, `shell:` or `-c`, is judged by each command in its script, so `execSync("git init -q", { cwd: tmp })` needs only `--seal git`. A script with a variable, a glob, `cd` or an assignment in it, or any other shell, is judged as one tool: `sh` through `exec` or `shell:`, and the shell's own name through `-c`.
+An `sh` or `bash` the test starts, through `exec`, `shell:` or `-c`, is judged by each command in its script, so `execSync("git init -q", { cwd: tmp })` needs only `--seal git`. A script with a variable, a glob, `cd`, an assignment or more than one Node command in it, or any other shell, is judged as one tool: `sh` through `exec` or `shell:`, and the shell's own name through `-c`.
 
     $ skore --seal git 'pnpm test'
 

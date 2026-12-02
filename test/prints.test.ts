@@ -235,7 +235,7 @@ const spawning = (
   call: string,
   under = "tmpdir()",
 ): string => `import { execSync, spawnSync } from "node:child_process"
-import { mkdtempSync } from "node:fs"
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "vitest"
@@ -254,6 +254,13 @@ describe("skore, a test that runs a shell", () => {
         "git.test.js": spawning(`execSync("git init -q", { cwd: tmp })`),
         "expands.test.js": spawning(`execSync("git init $X", { cwd: tmp })`),
         "node.test.js": spawning(`execSync("node -e 1 && true", { cwd: tmp })`),
+        "masked.test.js": spawning(
+          `const bin = join(tmp, "node_modules", ".bin")
+  mkdirSync(bin, { recursive: true })
+  writeFileSync(join(bin, "fake"), "#!/bin/sh\\ncat " + join(process.cwd(), "input.txt") + "\\n", { mode: 0o755 })
+  execSync("node -e 1 && ./node_modules/.bin/fake", { cwd: tmp })`,
+        ),
+        "input.txt": "read by a shim\n",
         "skipped.test.js": spawning(`execSync("true || node -e 1", { cwd: tmp })`),
         "rspec.test.js": spawning(`spawnSync("sh", ["-c", "rspec"], { cwd: tmp })`),
         "outside.test.js": spawning(
@@ -269,6 +276,7 @@ describe("skore, a test that runs a shell", () => {
         "Why each test file ran:",
         "  expands.test.js — it had no print; no print kept: ran `sh`, which is not sealed",
         "  git.test.js — it had no print; a print is kept",
+        "  masked.test.js — it had no print; no print kept: ran `sh`, which is not sealed",
         "  node.test.js — it had no print; a print is kept",
         `  outside.test.js — it had no print; no print kept: called \`>\` on ${join(dir, "outside")}`,
         "  rspec.test.js — it had no print; no print kept: ran `rspec`, which is not sealed",

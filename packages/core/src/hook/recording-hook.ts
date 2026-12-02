@@ -785,7 +785,11 @@ const spawned = (kind: "file" | "shell" | "fork", args: unknown[]): string | und
   const given = resolve(pathOf(options["cwd"]) ?? ".")
   const handed = shellOf(kind, first, second, options)
   const commands = handed === undefined ? undefined : shellCommands(handed.script)
-  if (handed !== undefined && commands !== undefined)
+  if (
+    handed !== undefined &&
+    commands !== undefined &&
+    nodeCommands(commands, given, options["env"]) <= 1
+  )
     return shellRan(handed.shell, commands, given, options["env"], handOn(args, at, false))
   const shell = kind === "shell" || (options["shell"] !== undefined && options["shell"] !== false)
   const command = kind === "fork" ? process.execPath : shell ? "/bin/sh" : String(first)
@@ -853,10 +857,23 @@ const shellOf = (
 }
 
 /**
+ * How many commands of a script run Node. Each answers to the shell's one spawn id, so the
+ * `loaded` line of one would settle another that never loaded the hook — and counting the
+ * lines would not tell them apart either, since a shim may start `node` twice. A script
+ * with more than one is judged as the shell, as if `shell.ts` had refused it.
+ */
+const nodeCommands = (commands: readonly ShellCommand[], cwd: string, env: unknown): number =>
+  commands.filter(({ argv: [name], builtin }) => {
+    if (builtin || name === undefined) return false
+    return runsNode(basename(name), binaryOf(name, cwd, env))
+  }).length
+
+/**
  * A shell, as each command its script runs, from the spawn's `cwd`: the shell's binary is an
- * input, a `<` target is read, and a `>` or `>>` target written. A Node command answers to
- * the shell's spawn id, which the hook went with, so one that never says it loaded — one an
- * `||` skipped included — stays a doubt. That id is returned where a Node command owes it.
+ * input, a `<` target is read, and a `>` or `>>` target written. The one Node command a
+ * script may hold answers to the shell's spawn id, which the hook went with, so one that
+ * never says it loaded — one an `||` skipped included — stays a doubt. That id is returned
+ * where the Node command owes it.
  */
 const shellRan = (
   shell: string,
