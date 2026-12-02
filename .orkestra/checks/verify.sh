@@ -22,13 +22,16 @@
 # those are the engine's copy of the same records.
 #
 # `--seal` names the tools a test may start in a directory it made and still keep a print.
-# The flow tests run `git`, `sh` and `pnpm` in fixture projects they create. Leave one out
-# and the test files that start it run on every change.
+# The flow tests run `git` and `pnpm` in fixture projects they create, directly or through a
+# shell, whose script the hook judges command by command. Leave one out and the test files
+# that start it run on every change. `sh` is not sealed, since a sealed shell would run
+# whatever its script says unseen, so `test/stages.test.ts`, whose fixtures run
+# `sh ./say.sh`, runs on every changed tree.
 #
 # `pnpm test:packed` is a run of its own, without `--parallel`: that flag would start its
 # `pnpm build` and the script that packs the build together.
 set -euo pipefail
 
-SKORE=(node packages/cli/bin/skore.js --seal git --seal sh --seal pnpm)
+SKORE=(node packages/cli/bin/skore.js --seal git --seal pnpm)
 "${SKORE[@]}" --parallel 'pnpm verify'
 exec "${SKORE[@]}" 'pnpm test:packed'

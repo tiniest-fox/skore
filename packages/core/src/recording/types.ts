@@ -73,7 +73,7 @@ export type Assumption = (typeof ASSUMPTIONS)[number]
  * the looser rules carries nothing that says so, and without a new key a doubting run
  * would still skip on it. A print under an old number is never read again.
  */
-export const RECORDING_FORMAT = 1
+export const RECORDING_FORMAT = 2
 
 /** The files a package manager reads its whole install from, in the order it prefers. */
 export const LOCKFILES = [

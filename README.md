@@ -46,6 +46,11 @@ later run skips the test file while every input still matches:
 A test file the hook cannot account for keeps no print, so it runs again on any changed
 tree; its unit proof still skips it on the same tree. That includes a test that writes into
 the project, starts a tool that is not sealed (`--seal`), or opens a network connection.
+An `sh` or `bash` the test starts, through `exec`, `shell:` or `-c`, is judged by each
+command in its script, so `execSync("git init -q", { cwd: tmp })` needs only `--seal git`. A
+script with a variable, a glob, `cd`, an assignment or more than one Node command in it, or
+any other shell, is judged as one tool: `sh` through `exec` or `shell:`, and the shell's own
+name through `-c`.
 The hook does not record environment variables, the clock or randomness, so a test whose
 result depends on one of them can be skipped wrongly.
 
