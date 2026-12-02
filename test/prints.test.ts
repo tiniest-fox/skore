@@ -229,3 +229,52 @@ describe("skore, a page test's print", () => {
     )
   })
 })
+
+/** A test file that hands `call` a directory it made under the temp directory, as `tmp`. */
+const spawning = (
+  call: string,
+  under = "tmpdir()",
+): string => `import { execSync, spawnSync } from "node:child_process"
+import { mkdtempSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { test } from "vitest"
+test("spawns", () => {
+  const tmp = mkdtempSync(join(${under}, "t-"))
+  ${call}
+})
+`
+
+describe("skore, a test that runs a shell", () => {
+  it("judges each command of the script as the spawn it is, under the sealed tools", () => {
+    const dir = project(
+      {
+        "package.json": `{ "type": "module" }\n`,
+        "vitest.config.js": `export default { test: { include: ["*.test.js"] } }\n`,
+        "git.test.js": spawning(`execSync("git init -q", { cwd: tmp })`),
+        "expands.test.js": spawning(`execSync("git init $X", { cwd: tmp })`),
+        "node.test.js": spawning(`execSync("node -e 1 && true", { cwd: tmp })`),
+        "skipped.test.js": spawning(`execSync("true || node -e 1", { cwd: tmp })`),
+        "rspec.test.js": spawning(`spawnSync("sh", ["-c", "rspec"], { cwd: tmp })`),
+        "outside.test.js": spawning(
+          `execSync("echo x >> ../outside", { cwd: tmp })`,
+          "process.cwd()",
+        ),
+      },
+      true,
+    )
+    const out = skore(dir, ["--no-units", "--explain", "--seal", "git", "--", "vitest", "run"])
+    expect(out.stdout).toContain(
+      [
+        "Why each test file ran:",
+        "  expands.test.js — it had no print; no print kept: ran `sh`, which is not sealed",
+        "  git.test.js — it had no print; a print is kept",
+        "  node.test.js — it had no print; a print is kept",
+        `  outside.test.js — it had no print; no print kept: called \`>\` on ${join(dir, "outside")}`,
+        "  rspec.test.js — it had no print; no print kept: ran `rspec`, which is not sealed",
+        "  skipped.test.js — it had no print; no print kept: ran `node`, which never said it loaded the hook and was not killed",
+        "",
+      ].join("\n"),
+    )
+  })
+})

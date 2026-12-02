@@ -465,6 +465,13 @@
             keep no print; <a class="optlink" href="#opt-explain"><code>--explain</code></a> says
             when.
           </p>
+          <p>
+            A shell the test starts, through <code>exec</code>, <code>shell:</code> or
+            <code>sh -c</code>, is judged by each command in its script, so
+            <code>execSync("git init -q", { cwd: tmp })</code> needs only <code>--seal git</code>. A
+            script with a variable, a glob, <code>cd</code> or an assignment in it is judged as one
+            tool, <code>sh</code>.
+          </p>
           <pre
             class="term"
           ><span class="ln"><span class="prompt">$</span> skore --seal git 'pnpm test'</span></pre>

@@ -34,6 +34,7 @@ import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
 import { factValueWith } from "../recording/facts.ts"
 import { keepsText, storeEntryWith } from "../recording/rules.ts"
+import { type ShellCommand, shellCommands } from "../recording/shell.ts"
 import {
   ASSUMPTIONS,
   type Assumption,
@@ -773,7 +774,7 @@ const handOn = (args: unknown[], at: number, node: boolean): string | undefined 
  * and anything else about the call came from code that is already one. A Node child is
  * accepted wherever it runs, since it records what it reads itself, and so is a tool the
  * test vouched for; `ps` and a read of the global git config, under the assumption each
- * names.
+ * names. A shell whose script `shell.ts` can read is judged by the commands in it.
  */
 const spawned = (kind: "file" | "shell" | "fork", args: unknown[]): string | undefined => {
   if (recorder === undefined) return undefined
@@ -781,17 +782,36 @@ const spawned = (kind: "file" | "shell" | "fork", args: unknown[]): string | und
   const listed = Array.isArray(second)
   const at = kind !== "shell" && listed ? 2 : 1
   const options = optionsOf(args[at])
+  const given = resolve(pathOf(options["cwd"]) ?? ".")
+  const handed = shellOf(kind, first, second, options)
+  const commands = handed === undefined ? undefined : shellCommands(handed.script)
+  if (handed !== undefined && commands !== undefined)
+    return shellRan(handed.shell, commands, given, options["env"], handOn(args, at, false))
   const shell = kind === "shell" || (options["shell"] !== undefined && options["shell"] !== false)
   const command = kind === "fork" ? process.execPath : shell ? "/bin/sh" : String(first)
   const argv =
     kind === "file" && listed ? second.map(String) : kind === "shell" ? [String(first)] : []
   const tool = shell ? "sh" : kind === "fork" ? "node" : basename(command)
-  const given = resolve(pathOf(options["cwd"]) ?? ".")
   const binary = binaryOf(command, given, options["env"])
-  const node = !shell && runsNode(tool, binary)
-  const id = handOn(args, at, node)
-  if (node) return nodeRan(tool, binary, id)
-  const script = shell ? undefined : interpreted(binary, given, options["env"])
+  const id = handOn(args, at, !shell && runsNode(tool, binary))
+  return directRan(tool, binary, argv, given, options["env"], id)
+}
+
+/**
+ * One process run directly, or one command of a shell's script, judged by what it runs.
+ * `id` is the spawn id the hook went with it under, if it did; a Node child's is returned,
+ * owed a `loaded` line.
+ */
+const directRan = (
+  tool: string,
+  binary: string | undefined,
+  argv: readonly string[],
+  given: string,
+  env: unknown,
+  id: string | undefined,
+): string | undefined => {
+  if (runsNode(tool, binary)) return nodeRan(tool, binary, id)
+  const script = interpreted(binary, given, env)
   // Its bytes are the test's, but what it starts is not: a Node child it runs records itself
   // only where the hook went with it, and nothing else would see that child's reads.
   if (script !== undefined && binary !== undefined)
@@ -801,6 +821,64 @@ const spawned = (kind: "file" | "shell" | "fork", args: unknown[]): string | und
   else if (tool === "ps") psRan(given, binary)
   else sealedRan(tool, argv, given, binary)
   return undefined
+}
+
+/** The shells whose `-c` script the hook reads, as `shell.ts` lexes it. */
+const SHELLS = new Set(["sh", "bash"])
+
+/**
+ * The shell a spawn runs and the script it hands it: `exec`, a spawn with `shell:` set —
+ * which Node runs as its words joined by spaces — or `sh` or `bash` spawned directly with
+ * `-c` and the script alone. `undefined` for any other spawn.
+ */
+const shellOf = (
+  kind: "file" | "shell" | "fork",
+  first: unknown,
+  second: unknown,
+  options: Record<string, unknown>,
+): { readonly shell: string; readonly script: string } | undefined => {
+  const option = options["shell"]
+  if (kind === "shell" || (kind === "file" && option !== undefined && option !== false)) {
+    const shell = typeof option === "string" ? option : "/bin/sh"
+    if (!SHELLS.has(basename(shell))) return undefined
+    const words: readonly unknown[] = kind === "file" && Array.isArray(second) ? second : []
+    return { shell, script: [first, ...words].map(String).join(" ") }
+  }
+  if (kind !== "file" || !Array.isArray(second) || !SHELLS.has(basename(String(first))))
+    return undefined
+  const words: readonly unknown[] = second
+  const [flag, script, ...rest] = words
+  if (flag !== "-c" || typeof script !== "string" || rest.length > 0) return undefined
+  return { shell: String(first), script }
+}
+
+/**
+ * A shell, as each command its script runs, from the spawn's `cwd`: the shell's binary is an
+ * input, a `<` target is read, and a `>` or `>>` target written. A Node command answers to
+ * the shell's spawn id, which the hook went with, so one that never says it loaded — one an
+ * `||` skipped included — stays a doubt. That id is returned where a Node command owes it.
+ */
+const shellRan = (
+  shell: string,
+  commands: readonly ShellCommand[],
+  cwd: string,
+  env: unknown,
+  id: string | undefined,
+): string | undefined => {
+  const binary = binaryOf(shell, cwd, env)
+  if (binary === undefined) doubt(`ran \`${basename(shell)}\`, which is not on the PATH`)
+  else note(binary, "content")
+  let owed: string | undefined
+  for (const command of commands) {
+    for (const target of command.reads) note(resolve(cwd, target), "content")
+    for (const target of command.writes) written(">", resolve(cwd, target))
+    const { argv, builtin } = command
+    const [name, ...rest] = argv
+    if (builtin || name === undefined) continue
+    const tool = basename(name)
+    owed = directRan(tool, binaryOf(name, cwd, env), rest, cwd, env, id) ?? owed
+  }
+  return owed
 }
 
 /**

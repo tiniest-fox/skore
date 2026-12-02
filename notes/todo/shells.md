@@ -1,10 +1,14 @@
-# Print tests that run a shell
+# Print tests that run a shell script file they made
 
-`bash` and `sh` are the most common reason a flow test reruns. Sealing them outright is
-unsound, since a shell runs whatever its script says. A narrower rule could accept
-`sh -c` and `bash -c` when the script text is in the test's code and every command in it
-is itself sealed, or a script file the test made in a temp directory, which the hook
-already judges by its shebang.
+The hook reads the script a test hands to `sh -c`, `bash -c`, `exec` or `shell:`, and
+judges each command in it as a direct spawn. A shell script _file_ the test wrote into a
+directory it made is still judged as one tool, the interpreter its `#!` line names, so
+`sh ./say.sh` keeps no print unless `sh` is sealed. `test/stages.test.ts` runs on every
+changed tree for this reason. The narrower rule would read the file's text, which the test
+wrote, through the same lexer (`packages/core/src/recording/shell.ts`), and judge each
+command in it with the file's arguments refused where the script could read them (`$1`,
+`$*`, `$@`).
 
-**Trigger:** shells are still the largest reason in `--explain` once Orkestra runs on
-skore. Settled by the narrower rule, with `RECORDING_FORMAT` raised.
+**Trigger:** a shell script file is still the largest reason in `--explain`, in this
+repository or once Orkestra runs on skore. Settled by that rule, with `RECORDING_FORMAT`
+raised.
