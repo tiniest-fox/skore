@@ -41,7 +41,7 @@ import { barrelGrows } from "./recording/barrel.ts"
 import { confined } from "./recording/confined.ts"
 import { decodePrint, decodeRecording, decodeRunnerRecording, parsed } from "./recording/decode.ts"
 import { factValueWith } from "./recording/facts.ts"
-import { type Printed, printOf } from "./recording/print.ts"
+import { joined, type Printed, printOf } from "./recording/print.ts"
 import { acceptedOn } from "./recording/trust.ts"
 import type { Assumption, Facet, Print, RunnerRecording, UnitRecording } from "./recording/types.ts"
 
@@ -263,6 +263,11 @@ interface Recorded {
   readonly runners: ReadonlyMap<number, RunnerRecording>
   /** The file of each wanted unit's recording, by the unit, for a unit recorded exactly once. */
   readonly files: ReadonlyMap<string, string>
+  /**
+   * Every unit's recording file, wanted or not, with the file its process wrote before it,
+   * which it carries on from: `undefined` for a process's first.
+   */
+  readonly chain: ReadonlyMap<string, string | undefined>
   /** Why each wanted unit left out of `files` is: recorded never, or more than once. */
   readonly missing: ReadonlyMap<string, string>
 }
@@ -270,13 +275,20 @@ interface Recorded {
 /** What `recordedIn` needs of a recording file: a unit's test, or a runner's whole recording. */
 const outlineOf = (
   text: string,
-): { readonly kind: "unit"; readonly test: string } | RunnerRecording | undefined => {
+):
+  | { readonly kind: "unit"; readonly test: string; readonly after: string | undefined }
+  | RunnerRecording
+  | undefined => {
   try {
     const value: unknown = JSON.parse(text)
     if (typeof value !== "object" || value === null) return undefined
     const kind: unknown = Reflect.get(value, "kind")
     const test: unknown = Reflect.get(value, "test")
-    if (kind === "unit") return typeof test === "string" ? { kind: "unit", test } : undefined
+    const after: unknown = Reflect.get(value, "after")
+    if (kind === "unit")
+      return typeof test === "string" && (after === undefined || typeof after === "string")
+        ? { kind: "unit", test, after }
+        : undefined
     return decodeRunnerRecording(value)
   } catch {
     return undefined
@@ -298,6 +310,7 @@ const recordedIn = async (
   const runners = new Map<number, RunnerRecording>()
   // `undefined` for a unit recorded more than once, which no file covers surely.
   const files = new Map<string, string | undefined>()
+  const chain = new Map<string, string | undefined>()
   for (const name of names) {
     // oxlint-disable-next-line no-await-in-loop -- one recording at a time is the bound on the heap
     const outline = outlineOf(await readFile(join(dir, name), "utf8"))
@@ -306,6 +319,7 @@ const recordedIn = async (
       runners.set(outline.pid, outline)
       continue
     }
+    chain.set(join(dir, name), outline.after === undefined ? undefined : join(dir, outline.after))
     const unit = relative(cwd, outline.test)
     if (wanted.has(unit)) files.set(unit, files.has(unit) ? undefined : join(dir, name))
   }
@@ -318,7 +332,7 @@ const recordedIn = async (
     else if (files.get(unit) === undefined)
       missing.set(unit, "more than one process recorded it as its test file")
   }
-  return { dir, runners, files: new Map(once), missing }
+  return { dir, runners, files: new Map(once), chain, missing }
 }
 
 /** A print made, and the source texts its `Code` inputs name. */
@@ -326,7 +340,10 @@ type Made = Extract<Printed, { readonly _tag: "Printed" }>
 
 /**
  * Hand `each` the print of each unit `recorded` covers once and surely, with the unit's
- * recording. One recording is decoded at a time, and `each` keeps only what it needs of it.
+ * whole recording. Each process's recordings are read in the order it wrote them, one at a
+ * time, each joined onto those before it, so a process that ran many test files is read
+ * once however many it ran. A unit whose earlier recordings cannot all be joined keeps no
+ * print: what it depended on is partly in them.
  */
 const eachPrintOf = async (
   cwd: string,
@@ -340,18 +357,47 @@ const eachPrintOf = async (
     text: (path: string) => textAt(pathIn(cwd, path)),
     sha,
   }
-  for (const [unit, file] of recorded.files) {
-    // oxlint-disable-next-line no-await-in-loop -- one recording at a time is the bound on the heap
-    const recording = parsed(await readFile(file, "utf8"), decodeRecording)
-    if (recording?.kind !== "unit") {
-      unsure(unit, "its recording did not decode")
-      continue
-    }
-    const printed = printOf(unit, recording, recorded.runners.get(recording.runner), sources)
-    // oxlint-disable-next-line no-await-in-loop -- as above: what `each` writes, it writes before the next is read
-    if (printed._tag === "Printed") await each(printed, recording)
+  const print = async (unit: string, whole: UnitRecording): Promise<void> => {
+    const printed = printOf(unit, whole, recorded.runners.get(whole.runner), sources)
+    if (printed._tag === "Printed") await each(printed, whole)
     else unsure(unit, printed.reason)
   }
+  const unitOf = new Map([...recorded.files].map(([unit, file]) => [file, unit]))
+  const followers = new Map<string, string[]>()
+  for (const [file, prior] of recorded.chain)
+    if (prior !== undefined) followers.set(prior, [...(followers.get(prior) ?? []), file])
+  const reached = new Set<string>()
+  for (const [first, prior] of recorded.chain) {
+    if (prior !== undefined) continue
+    // The recording joined so far, or why no later one in the process can be joined.
+    let earlier: UnitRecording | string | undefined
+    for (let file: string | undefined = first; file !== undefined;) {
+      reached.add(file)
+      // oxlint-disable-next-line no-await-in-loop -- one recording at a time is the bound on the heap
+      const read = parsed(await readFile(file, "utf8"), decodeRecording)
+      const recording = read?.kind === "unit" ? read : undefined
+      const whole: UnitRecording | string =
+        typeof earlier === "string"
+          ? earlier
+          : recording === undefined
+            ? "a recording before it in its process did not decode"
+            : earlier === undefined
+              ? recording
+              : joined(earlier, recording)
+      const unit = unitOf.get(file)
+      if (unit !== undefined && recording === undefined)
+        unsure(unit, "its recording did not decode")
+      else if (unit !== undefined && typeof whole === "string") unsure(unit, whole)
+      // oxlint-disable-next-line no-await-in-loop -- as above: what `each` writes, it writes before the next is read
+      else if (unit !== undefined && typeof whole !== "string") await print(unit, whole)
+      earlier = whole
+      const next: readonly string[] = followers.get(file) ?? []
+      file = next.length === 1 ? next[0] : undefined
+    }
+  }
+  for (const [unit, file] of recorded.files)
+    if (!reached.has(file))
+      unsure(unit, "the recordings before it in its process are not all there")
 }
 
 /**

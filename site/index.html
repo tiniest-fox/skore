@@ -443,7 +443,10 @@
             kept under the label, the OS and architecture, the sealed tools. The recording hook
             makes it. The hook loads into every Node process of the run through
             NODE_OPTIONS=--import, and records every file the test read, every module it loaded and
-            which of its functions ran, and every process it started.
+            which of its functions ran, and every process it started. Where one process runs several
+            test files in turn, as vitest does under <code>isolate: false</code>, each file's print
+            also holds everything the files before it in that process read, loaded and ran, since it
+            may depend on what they left behind.
           </p>
           <p>A later run skips the test file while every input still matches:</p>
           <ul>

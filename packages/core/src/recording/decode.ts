@@ -72,13 +72,21 @@ const script: Decoder<Script> = (v) => {
   if (!isRecord(v)) return undefined
   const path = string(v["path"])
   const fresh = boolean(v["fresh"])
+  const id = optional(string, v["id"])
   const generated = optional(string, v["generated"])
   const uncalled = optional(arrayOf(span), v["uncalled"])
-  if (path === undefined || fresh === undefined || generated === FAILED || uncalled === FAILED)
+  if (
+    path === undefined ||
+    fresh === undefined ||
+    id === FAILED ||
+    generated === FAILED ||
+    uncalled === FAILED
+  )
     return undefined
   return {
     path,
     fresh,
+    ...(id === undefined ? {} : { id }),
     ...(generated === undefined ? {} : { generated }),
     ...(uncalled === undefined ? {} : { uncalled }),
   }
@@ -88,6 +96,7 @@ export const decodeUnitRecording: Decoder<UnitRecording> = (v) => {
   if (!isRecord(v) || v["kind"] !== "unit") return undefined
   const test = string(v["test"])
   const runner = number(v["runner"])
+  const after = optional(string, v["after"])
   const unsure = optional(string, v["unsure"])
   const assumes = optional(arrayOf(assumption), v["assumes"])
   const addons = optional(arrayOf(string), v["addons"])
@@ -96,6 +105,7 @@ export const decodeUnitRecording: Decoder<UnitRecording> = (v) => {
   if (
     test === undefined ||
     runner === undefined ||
+    after === FAILED ||
     unsure === FAILED ||
     assumes === FAILED ||
     addons === FAILED ||
@@ -107,6 +117,7 @@ export const decodeUnitRecording: Decoder<UnitRecording> = (v) => {
     kind: "unit",
     test,
     runner,
+    ...(after === undefined ? {} : { after }),
     ...(unsure === undefined ? {} : { unsure }),
     ...(assumes === undefined ? {} : { assumes }),
     ...(addons === undefined ? {} : { addons }),

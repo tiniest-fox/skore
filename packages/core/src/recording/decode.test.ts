@@ -10,9 +10,10 @@ const UNIT: UnitRecording = {
   kind: "unit",
   test: "/repo/a.test.ts",
   runner: 7,
+  after: "unit-7-0-abc-1.json",
   assumes: ["lockfile"],
   scripts: [
-    { path: "/repo/a.ts", fresh: true, generated: "abc", uncalled: [[1, 4]] },
+    { path: "/repo/a.ts", fresh: true, id: "12", generated: "abc", uncalled: [[1, 4]] },
     { path: "/repo/b.ts", fresh: false },
   ],
   facts: [{ path: "/repo/a.ts", facet: "content", value: "abc" }],
@@ -41,6 +42,8 @@ describe("decoders", () => {
     const misfits = [
       "not json",
       JSON.stringify({ ...UNIT, runner: "7" }),
+      JSON.stringify({ ...UNIT, after: 1 }),
+      JSON.stringify({ ...UNIT, scripts: [{ path: "a", fresh: true, id: 12 }] }),
       JSON.stringify({ ...UNIT, assumes: ["clock"] }),
       JSON.stringify({ ...UNIT, scripts: [{ path: "a", fresh: true, uncalled: [[1]] }] }),
       JSON.stringify({ ...UNIT, facts: [{ path: "a", facet: "mtime", value: "1" }] }),

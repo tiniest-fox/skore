@@ -287,6 +287,65 @@ describe("the store's prints", () => {
   })
 })
 
+describe("a process's recordings, joined in the order it wrote them", () => {
+  it("prints a later test file with what the earlier ones read, and none where one is lost", async () => {
+    const dir = project()
+    writeFileSync(join(dir, "a.json"), "a")
+    writeFileSync(join(dir, "b.json"), "b")
+    const recording = mkdtempSync(join(scratch, "recording-"))
+    const write = (name: string, body: object) =>
+      writeFileSync(join(recording, name), JSON.stringify({ kind: "unit", runner: 1, ...body }))
+    writeFileSync(
+      join(recording, "runner.json"),
+      JSON.stringify({ kind: "runner", pid: 1, facts: [] }),
+    )
+    const read = (file: string) => ({
+      path: join(dir, file),
+      facet: "content",
+      value: hash(readFileSync(join(dir, file), "utf8")),
+    })
+    write("unit-1-0-x-1.json", {
+      test: join(dir, "a.test.ts"),
+      scripts: [],
+      facts: [read("a.json")],
+    })
+    write("unit-1-0-x-2.json", {
+      test: join(dir, "b.test.ts"),
+      after: "unit-1-0-x-1.json",
+      scripts: [],
+      facts: [read("b.json")],
+    })
+    write("unit-2-0-y-2.json", {
+      test: join(dir, "c.test.ts"),
+      after: "unit-2-0-y-1.json",
+      scripts: [],
+      facts: [],
+    })
+    write("unit-3-0-z-1.json", { test: join(dir, "d.test.ts"), runner: "1" })
+    write("unit-3-0-z-2.json", {
+      test: join(dir, "e.test.ts"),
+      after: "unit-3-0-z-1.json",
+      scripts: [],
+      facts: [],
+    })
+    const tests = ["a", "b", "c", "d", "e"].map((u) => `${u}.test.ts`)
+    expect(await storeIn(dir).print(KEY, dir, recording, tests)).toEqual(
+      new Map([
+        ["c.test.ts", "the recordings before it in its process are not all there"],
+        ["d.test.ts", "its recording did not decode"],
+        ["e.test.ts", "a recording before it in its process did not decode"],
+      ]),
+    )
+    writeFileSync(join(dir, "a.json"), "a2")
+    expect(await storeIn(dir).misses(KEY, dir)).toEqual(
+      new Map([
+        ["a.test.ts", "a.json changed"],
+        ["b.test.ts", "a.json changed"],
+      ]),
+    )
+  })
+})
+
 const BARREL = 'export { a } from "./a.js"\n'
 
 /**

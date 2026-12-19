@@ -181,6 +181,31 @@ const lockfilesOf = (
 }
 
 /**
+ * A process's recording of a later test file joined onto what the files before it in that
+ * process left, `earlier`, which is itself joined: the later file's whole recording. A
+ * script the later recording carries again under its `id` replaces the earlier entry,
+ * since V8's account of which of its functions ran only grows.
+ */
+export const joined = (earlier: UnitRecording, later: UnitRecording): UnitRecording => {
+  const scripts = new Map<string | number, UnitRecording["scripts"][number]>()
+  for (const [at, script] of [...earlier.scripts, ...later.scripts].entries())
+    scripts.set(script.id ?? at, script)
+  const unsure = earlier.unsure ?? later.unsure
+  const assumes = [...new Set([...(earlier.assumes ?? []), ...(later.assumes ?? [])])].toSorted()
+  const addons = [...new Set([...(earlier.addons ?? []), ...(later.addons ?? [])])].toSorted()
+  return {
+    kind: "unit",
+    test: later.test,
+    runner: later.runner,
+    ...(unsure === undefined ? {} : { unsure }),
+    ...(assumes.length === 0 ? {} : { assumes }),
+    ...(addons.length === 0 ? {} : { addons }),
+    scripts: [...scripts.values()],
+    facts: [...earlier.facts, ...later.facts],
+  }
+}
+
+/**
  * The print of `unit`, or why there is none. `texts` is every recorded source text a
  * `Code` or `Barrel` input names by sha, which the store keeps to diff a later checkout against.
  */

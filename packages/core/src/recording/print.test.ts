@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto"
 import { describe, expect, it } from "vitest"
 import type { RunnerRecording, UnitRecording } from "./types.ts"
-import { type PrintSources, printOf } from "./print.ts"
+import { joined, type PrintSources, printOf } from "./print.ts"
 import { inlineMap } from "./source-map.ts"
 
 const sha = (text: string): string => createHash("sha256").update(text).digest("hex")
@@ -121,6 +121,57 @@ describe("a recording turned into a print", () => {
       _tag: "Unsure",
       reason: "lib.js ran and was never hashed",
     })
+  })
+})
+
+const span = (from: number): [number, number] => [from, from + 1]
+
+describe("a process's recordings joined, for a test file it ran after others", () => {
+  const first = unit({
+    unsure: "ran `docker`",
+    assumes: ["tmpdir"],
+    addons: ["/repo/a.node"],
+    scripts: [
+      { path: "/repo/lib.js", fresh: true, id: "7", generated: "g", uncalled: [span(1), span(5)] },
+      { path: "/repo/old.js", fresh: false },
+    ],
+    facts: [{ path: "/repo/lib.js", facet: "content", value: "l" }],
+  })
+  const later = unit({
+    test: "/repo/b.test.js",
+    after: "unit-1-0-abc-1.json",
+    unsure: "connected to example.com:80",
+    assumes: ["lockfile", "tmpdir"],
+    scripts: [
+      { path: "/repo/lib.js", fresh: true, id: "7", generated: "g", uncalled: [span(5)] },
+      { path: "/repo/new.js", fresh: true },
+    ],
+    facts: [{ path: "/repo/b.json", facet: "content", value: "b" }],
+  })
+
+  it("holds every script and fact of both, a script carried again by its id replacing its entry", () => {
+    expect(joined(first, later)).toEqual({
+      kind: "unit",
+      test: "/repo/b.test.js",
+      runner: 1,
+      unsure: "ran `docker`",
+      assumes: ["lockfile", "tmpdir"],
+      addons: ["/repo/a.node"],
+      scripts: [
+        { path: "/repo/lib.js", fresh: true, id: "7", generated: "g", uncalled: [span(5)] },
+        { path: "/repo/old.js", fresh: false },
+        { path: "/repo/new.js", fresh: true },
+      ],
+      facts: [
+        { path: "/repo/lib.js", facet: "content", value: "l" },
+        { path: "/repo/b.json", facet: "content", value: "b" },
+      ],
+    })
+  })
+
+  it("keeps both entries of two scripts of one path that carry no id, so neither is lost", () => {
+    const again = unit({ scripts: [{ path: "/repo/old.js", fresh: false }] })
+    expect(joined(again, again).scripts).toHaveLength(2)
   })
 })
 
