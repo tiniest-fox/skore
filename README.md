@@ -41,6 +41,7 @@ later run skips the test file while every input still matches:
 
 - A file read or loaded as data must have the same bytes.
 - A source file may change only inside the body of a function the test never called.
+  An arrow's body that is one expression counts while the edit leaves it one expression.
 - A barrel file (only `export … from` lines) may gain names.
 
 A test file the hook cannot account for keeps no print, so it runs again on any changed

@@ -15,7 +15,8 @@ const FILES: Record<string, string> = {
     scripts: { test: "vitest run", lint: "echo linted", verify: "pnpm lint && pnpm test" },
   })}\n`,
   "vitest.config.js": `export default { test: { include: ["*.test.js"] } }\n`,
-  "a.js": "export const a = () => 1\n\nexport function unused() {\n  return 2\n}\n",
+  "a.js":
+    "export const a = () => 1\n\nexport function unused() {\n  return 2\n}\n\nexport const twice = (x) => x * 2\n",
   "b.js": "export const b = () => 2\n",
   "data.json": `{ "c": 3 }\n`,
   "a.test.js": `import { expect, test } from "vitest"
@@ -55,6 +56,10 @@ describe("skore, skipping test files", () => {
 
     // An edit inside a function no test called leaves every print holding.
     edit(dir, "a.js", "return 2", "return 3")
+    expect(counts(run().stdout)).toBe("0 ran, 3 already proven (3 by print)")
+
+    // So does an edit to the last token of an arrow's expression body no test called.
+    edit(dir, "a.js", "x * 2", "x * 4")
     expect(counts(run().stdout)).toBe("0 ran, 3 already proven (3 by print)")
 
     // A file a test reads off disk is an input whole.

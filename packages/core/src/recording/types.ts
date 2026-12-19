@@ -115,14 +115,19 @@ export type Recording = UnitRecording | RunnerRecording
 
 /**
  * A source file whose text may differ from the recorded one and still match: every edit
- * has to fall inside one of `allowed`, the `[start, end)` offsets in the recorded text of
- * the body of a function that was never called. The recorded text is kept by `sha`.
+ * has to fall inside the body of a function that was never called, as `[start, end)`
+ * offsets in the recorded text — inside the braces of a block body in `allowed`, or over
+ * an arrow's expression body in `expressions`. The recorded text is kept by `sha`.
+ *
+ * `expressions` is a field of its own so that a skore which does not know it reads past
+ * it, and holds such an edit to the stricter rule: the file changed.
  */
 export interface Code {
   readonly _tag: "Code"
   readonly path: string
   readonly sha: string
   readonly allowed: readonly (readonly [number, number])[]
+  readonly expressions?: readonly (readonly [number, number])[]
 }
 
 /**

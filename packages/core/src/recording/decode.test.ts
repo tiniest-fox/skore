@@ -24,7 +24,7 @@ const PRINT: Print = {
   unit: "a.test.ts",
   inputs: [
     { _tag: "Exact", path: "data.json", facet: "content", value: "x" },
-    { _tag: "Code", path: "a.ts", sha: "s", allowed: [[0, 2]] },
+    { _tag: "Code", path: "a.ts", sha: "s", allowed: [[0, 2]], expressions: [[3, 5]] },
     { _tag: "Barrel", path: "index.ts", sha: "t", loaded: ["a.ts"] },
   ],
   assumes: ["tmpdir"],

@@ -11,10 +11,22 @@
 // 3. **The brackets of each span edited end as they did.** Otherwise an edit that closes
 //    the body early — `} sideEffect(); function g() {` — stays inside the old span by
 //    offsets and puts new code at the top level.
+//
+// An arrow's expression body has no bracket of its own around it, so an edit can leave
+// the expression with its brackets balanced — `x.a` to `x.a, sideEffect()` inside
+// `[(x) => x.a, 1]` adds an element that runs at load. Each expression span edited holds
+// to three more:
+//
+// 4. **Its old and its new text hold no `,` or `;` outside a bracket.**
+// 5. **Its old and its new text each compile wrapped in parentheses**, where no semicolon
+//    is ever inserted, so a statement on a line of its own fails. An old span V8 ended in
+//    the wrong place fails too.
+// 6. **What follows it cannot continue an expression**, so no new last token can swallow
+//    it: `a++` to `a` before a line `(f)` turns a call of its own into `a(f)`.
 
 import { stripTypeScriptTypes } from "node:module"
-import type { Span } from "./allowance.ts"
-import { lex } from "./lex.ts"
+import type { Allowed, Span } from "./allowance.ts"
+import { endsExpression, lex, separated } from "./lex.ts"
 
 /** One changed run: `[start, end)` in the old text, replaced by `[from, to)` of the new. */
 interface Hunk {
@@ -123,6 +135,19 @@ export type Compiles = (javascript: string) => boolean
 const sameState = (a: ReturnType<typeof lex>, b: ReturnType<typeof lex>): boolean =>
   a !== undefined && b !== undefined && a.open === b.open && a.mode === b.mode
 
+/** Whether a span holds the whole of a hunk. */
+const within =
+  (h: Hunk) =>
+  (span: Span): boolean =>
+    span[0] <= h.start && h.end <= span[1]
+
+/** Whether `text`, TypeScript or not, compiles as one expression. */
+const oneExpression = (text: string, compiles: Compiles): boolean => {
+  // The newline ends a line comment the text ends with, before the closing parenthesis.
+  const js = stripped(`(${text}\n)`)
+  return js !== undefined && compiles(js)
+}
+
 /**
  * Whether `next` differs from `old` only inside `allowed`. Also `false` where either text
  * fails to strip, which includes TypeScript that only a compiler, not a stripper, accepts,
@@ -131,26 +156,45 @@ const sameState = (a: ReturnType<typeof lex>, b: ReturnType<typeof lex>): boolea
 export const confined = (
   old: string,
   next: string,
-  allowed: readonly Span[],
+  allowed: Allowed,
   compiles: Compiles,
 ): boolean => {
   const found = hunks(old, next)
   const touched = new Set<Span>()
+  const expressions = new Set<Span>()
   for (const h of found) {
-    const span = allowed.find(([a, b]) => a <= h.start && h.end <= b)
+    // A block span first: an edit that is inside one needs none of the expression guards.
+    const block = allowed.blocks.find(within(h))
+    const expression = block === undefined ? allowed.expressions.find(within(h)) : undefined
+    const span = block ?? expression
     if (span === undefined) return false
     touched.add(span)
+    if (expression !== undefined) expressions.add(expression)
   }
+  const shift = (at: number, inside: boolean): number =>
+    found
+      .filter((h) => h.end <= at && (inside || h.start < at))
+      .reduce((sum, h) => sum + (h.to - h.from) - (h.end - h.start), 0)
   for (const span of touched) {
     const [a, b] = span
     if (found.some((h) => (h.start < a && a < h.end) || (h.start < b && b < h.end))) return false
-    const shift = (at: number, inside: boolean): number =>
-      found
-        .filter((h) => h.end <= at && (inside || h.start < at))
-        .reduce((sum, h) => sum + (h.to - h.from) - (h.end - h.start), 0)
     if (!sameState(lex(old, a, b), lex(next, a + shift(a, false), b + shift(b, true)))) return false
   }
-  // Last, because it is the one that costs a process.
+  const texts: string[] = []
+  for (const [a, b] of expressions) {
+    const after = b + shift(b, true)
+    const now = next.slice(a + shift(a, false), after)
+    const was = old.slice(a, b)
+    if (separated(was) || separated(now)) return false
+    if (!endsExpression(old, b) || !endsExpression(next, after)) return false
+    texts.push(was, now)
+  }
+  // Last, because these are the ones that cost a process each.
   const js = stripped(next)
-  return stripped(old) !== undefined && js !== undefined && compiles(js)
+  return (
+    stripped(old) !== undefined &&
+    js !== undefined &&
+    texts.every((text) => oneExpression(text, compiles)) &&
+    compiles(js)
+  )
 }

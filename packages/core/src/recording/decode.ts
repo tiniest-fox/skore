@@ -139,9 +139,16 @@ const input: Decoder<Input> = (v) => {
     case "Code": {
       const sha = string(v["sha"])
       const allowed = arrayOf(span)(v["allowed"])
-      return sha === undefined || allowed === undefined
+      const expressions = optional(arrayOf(span), v["expressions"])
+      return sha === undefined || allowed === undefined || expressions === FAILED
         ? undefined
-        : { _tag: "Code", path, sha, allowed }
+        : {
+            _tag: "Code",
+            path,
+            sha,
+            allowed,
+            ...(expressions === undefined ? {} : { expressions }),
+          }
     }
     case "Barrel": {
       const sha = string(v["sha"])

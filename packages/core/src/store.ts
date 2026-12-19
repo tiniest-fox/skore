@@ -179,7 +179,13 @@ const inputHolds = (
   const old = textAt(join(texts, input.sha))
   const now = reading.text(path)
   if (old === undefined || now === undefined) return false
-  if (input._tag === "Code") return confined(old, now, input.allowed, compiles)
+  if (input._tag === "Code")
+    return confined(
+      old,
+      now,
+      { blocks: input.allowed, expressions: input.expressions ?? [] },
+      compiles,
+    )
   return barrelGrows(old, now, {
     path: input.path,
     loaded: new Set(input.loaded),
