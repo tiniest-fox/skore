@@ -2,7 +2,7 @@ import { Script } from "node:vm"
 import { describe, expect, it } from "vitest"
 import { type Allowed, bodyOf, type Span } from "./allowance.ts"
 import { type Compiles, confined } from "./confined.ts"
-import { closing, endsExpression, lex, separated } from "./lex.ts"
+import { closing, endsExpression, lex } from "./lex.ts"
 
 const OLD = `export const used = (x: number): number => x + 1
 export function unused(x: number): number {
@@ -166,6 +166,32 @@ describe("an edit to the expression body of an arrow never called", () => {
     expect(confined(ARROWS, statement, arrows, compiles)).toBe(false)
   })
 
+  it("is not confined where a `/` the lexer reads as a pattern hides an element", () => {
+    // After each of these, JavaScript reads `/` as division, so the commas are top-level.
+    const hidden = ["x++", "x--", "'q'", "`q`"].map((before) =>
+      confined(
+        ARROWS,
+        ARROWS.replace("x.a,", `${before} /a, sideEffect(), 2/1,`),
+        arrows,
+        compiles,
+      ),
+    )
+    expect(hidden).toEqual([false, false, false, false])
+  })
+
+  it("is not confined where a `/` the lexer reads as a pattern hides a bracket that closes", () => {
+    // In a computed key, `]: 0, [` would close the key and open another that runs at load.
+    const key = "export const o = { [(x) => x]: 1 }\n"
+    const keyed: Allowed = { blocks: [], expressions: [expression(key, "(x)", "x]")] }
+    const nexts = [
+      "x++ /a]: 0, [sideEffect()]: 0, [2/1",
+      "'q' /a]: 0, ['\\\\]']: sideEffect(), [2/1",
+    ].map((after) => key.replace("x]", `${after}]`))
+    // Each is a module that compiles, so only the guards stand between it and a skip.
+    expect(nexts.map(compiles)).toEqual([true, true])
+    expect(nexts.map((next) => confined(key, next, keyed, compiles))).toEqual([false, false])
+  })
+
   it("is not confined where it puts a statement on a line of its own", () => {
     const next = ARROWS.replace("x.b", "x.b\nsideEffect()")
     expect(confined(ARROWS, next, arrows, compiles)).toBe(false)
@@ -200,13 +226,6 @@ describe("the lexer", () => {
   it("reads a slash after a word as division and after `return` as a pattern", () => {
     expect(lex("a / b / c", 0, 9)).toEqual({ open: "", mode: "code" })
     expect(lex("return /}/", 0, 10)).toEqual({ open: "", mode: "code" })
-  })
-
-  it("finds a separator outside every bracket, and a bracket left open", () => {
-    expect(separated("f(a, b) + [c; d] // e, f")).toBe(false)
-    expect(separated("a, b")).toBe(true)
-    expect(separated("a; b")).toBe(true)
-    expect(separated("f(a")).toBe(true)
   })
 
   it("ends an expression before a separator, a bracket that closes, or a word on a new line", () => {

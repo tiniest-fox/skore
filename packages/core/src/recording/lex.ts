@@ -164,28 +164,6 @@ export const closing = (text: string, at: number): number | undefined => {
   return cursor.i
 }
 
-/**
- * Whether `text`, lexed from its start, holds a `,` or a `;` outside every bracket — or
- * does not lex as code whose brackets all close. Either way it may be more than one
- * expression.
- */
-export const separated = (text: string): boolean => {
-  const at: Cursor = { open: "", mode: "code", i: 0, inClass: false }
-  while (at.i < text.length) {
-    const c = text.charAt(at.i)
-    if (at.mode === "code" && at.open.endsWith("`")) templateStep(text, at)
-    else if (at.mode === "code") {
-      if (at.open === "" && (c === "," || c === ";")) return true
-      if (!codeStep(text, at)) return true
-    } else {
-      const quoted = at.mode === "single" || at.mode === "double" || at.mode === "regex"
-      if (quoted && c === "\n") return true
-      quotedStep(text, at)
-    }
-  }
-  return at.open !== "" || (at.mode !== "code" && at.mode !== "line")
-}
-
 /** What may follow an expression and never continue it. */
 const AFTER_EXPRESSION = new Set([",", ";", ")", "]", "}", ":"])
 

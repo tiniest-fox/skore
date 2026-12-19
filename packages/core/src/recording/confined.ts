@@ -15,18 +15,23 @@
 // An arrow's expression body has no bracket of its own around it, so an edit can leave
 // the expression with its brackets balanced — `x.a` to `x.a, sideEffect()` inside
 // `[(x) => x.a, 1]` adds an element that runs at load. Each expression span edited holds
-// to three more:
+// to two more:
 //
-// 4. **Its old and its new text hold no `,` or `;` outside a bracket.**
-// 5. **Its old and its new text each compile wrapped in parentheses**, where no semicolon
-//    is ever inserted, so a statement on a line of its own fails. An old span V8 ended in
-//    the wrong place fails too.
-// 6. **What follows it cannot continue an expression**, so no new last token can swallow
+// 4. **Its old and its new text each compile as one expression**, asked of the parser,
+//    never of the lexer: a lexer guesses whether a `/` divides, and `x++ /a, f(), 2/1`
+//    hides its commas in a pattern that is not one. Each text compiles twice:
+//    - as a computed key, `({[ … ]: 0})`, which holds one expression and no `,`, and where
+//      no semicolon is ever inserted, so a statement on a line of its own fails too;
+//    - wrapped in parentheses. A text that closes its wrapper and opens a new one fails
+//      one of the two, since its first bracket left open cannot close both a `]` and a
+//      `)`.
+//    An old span V8 ended in the wrong place fails too.
+// 5. **What follows it cannot continue an expression**, so no new last token can swallow
 //    it: `a++` to `a` before a line `(f)` turns a call of its own into `a(f)`.
 
 import { stripTypeScriptTypes } from "node:module"
 import type { Allowed, Span } from "./allowance.ts"
-import { endsExpression, lex, separated } from "./lex.ts"
+import { endsExpression, lex } from "./lex.ts"
 
 /** One changed run: `[start, end)` in the old text, replaced by `[from, to)` of the new. */
 interface Hunk {
@@ -141,12 +146,13 @@ const within =
   (span: Span): boolean =>
     span[0] <= h.start && h.end <= span[1]
 
-/** Whether `text`, TypeScript or not, compiles as one expression. */
-const oneExpression = (text: string, compiles: Compiles): boolean => {
-  // The newline ends a line comment the text ends with, before the closing parenthesis.
-  const js = stripped(`(${text}\n)`)
-  return js !== undefined && compiles(js)
-}
+/** Whether `text`, TypeScript or not, compiles as one expression in both wrappers. */
+const oneExpression = (text: string, compiles: Compiles): boolean =>
+  // Each newline ends a line comment the text ends with, before the wrapper closes.
+  [`({[\n${text}\n]: 0})`, `(\n${text}\n)`].every((wrapped) => {
+    const js = stripped(wrapped)
+    return js !== undefined && compiles(js)
+  })
 
 /**
  * Whether `next` differs from `old` only inside `allowed`. Also `false` where either text
@@ -185,7 +191,6 @@ export const confined = (
     const after = b + shift(b, true)
     const now = next.slice(a + shift(a, false), after)
     const was = old.slice(a, b)
-    if (separated(was) || separated(now)) return false
     if (!endsExpression(old, b) || !endsExpression(next, after)) return false
     texts.push(was, now)
   }
