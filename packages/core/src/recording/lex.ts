@@ -145,7 +145,8 @@ export const lex = (
 
 /**
  * The offset just past the bracket that closes the one at `at`, or `undefined` where it
- * never closes. `at` must be an opening bracket in code.
+ * never closes. `at` must be an opening bracket or a quote in code; for a quote, the offset
+ * is just past the quote that ends the string.
  */
 export const closing = (text: string, at: number): number | undefined => {
   const cursor: Cursor = { open: "", mode: "code", i: at, inClass: false }
@@ -161,4 +162,46 @@ export const closing = (text: string, at: number): number | undefined => {
     if (cursor.i > text.length) return undefined
   } while (cursor.open !== "" || cursor.mode !== "code")
   return cursor.i
+}
+
+/** What may follow an expression and never continue it. */
+const AFTER_EXPRESSION = new Set([",", ";", ")", "]", "}", ":"])
+
+/** Words that continue an expression on the next line: they join two operands. */
+const INFIX_WORDS = new Set(["in", "instanceof", "as", "satisfies"])
+
+const isNewline = (c: string): boolean =>
+  c === "\n" || c === "\r" || c === "\u2028" || c === "\u2029"
+
+/**
+ * Whether the code after `at` starts with a token that cannot continue an expression that
+ * ended at `at`, whatever that expression ends with: the end of the text, a closing
+ * bracket, a separator, or a word on a later line that is not an operator. Anything else —
+ * a `(`, a `[` or a template on the next line, say — could bind to a new last token, so an
+ * edit there could swallow code that used to run on its own.
+ */
+export const endsExpression = (text: string, at: number): boolean => {
+  let i = at
+  let newline = false
+  while (i < text.length) {
+    const c = text.charAt(i)
+    if (/\s/.test(c)) {
+      newline ||= isNewline(c)
+      i++
+    } else if (text.startsWith("//", i)) {
+      const end = text.indexOf("\n", i)
+      if (end === -1) return true
+      i = end
+    } else if (text.startsWith("/*", i)) {
+      const end = text.indexOf("*/", i + 2)
+      if (end === -1) return false
+      newline ||= /[\n\r\u2028\u2029]/.test(text.slice(i, end))
+      i = end + 2
+    } else break
+  }
+  if (i >= text.length) return true
+  const c = text.charAt(i)
+  if (AFTER_EXPRESSION.has(c)) return true
+  const word = /^[A-Za-z_$#][\w$]*/.exec(text.slice(i))?.[0]
+  return newline && word !== undefined && !INFIX_WORDS.has(word)
 }

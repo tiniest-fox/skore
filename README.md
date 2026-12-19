@@ -36,11 +36,15 @@ not, untracked included, ignored files left out.
 
 A **print** is made by the recording hook, which loads into every Node process of the run
 through `NODE_OPTIONS=--import`. For each test file, it records every file the test read,
-every module it loaded and which of its functions ran, and every process it started. A
-later run skips the test file while every input still matches:
+every module it loaded and which of its functions ran, and every process it started.
+Where one process runs several test files in turn, as vitest does under `isolate: false`,
+each file's print also holds everything the files before it in that process read, loaded
+and ran, since it may depend on what they left behind. A later run skips the test file
+while every input still matches:
 
 - A file read or loaded as data must have the same bytes.
 - A source file may change only inside the body of a function the test never called.
+  An arrow's body that is one expression counts while the edit leaves it one expression.
 - A barrel file (only `export … from` lines) may gain names.
 
 A test file the hook cannot account for keeps no print, so it runs again on any changed

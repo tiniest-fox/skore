@@ -152,8 +152,8 @@ knob rather than a field, and adds no concept. It is the cheaper fix wherever it
 all it gives up is *remember my icon choice while it is switched off* — which `when` keeps,
 because a hidden knob keeps its value and gets it back when the dependency is met.
 
-The reasoning, and the three treatments this was chosen over, are in
-`.atelier/2026-08/panel-inert/v1`.
+It was chosen over dimming the knob, striking out its control, and indenting it under its
+dependency.
 
 **`unit` is display-only** — it is the suffix the panel shows next to the number. The
 component gets a bare number and composes its own units: `` fontSize: `${size}px` ``.

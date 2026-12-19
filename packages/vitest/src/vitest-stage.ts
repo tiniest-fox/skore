@@ -20,7 +20,8 @@
 //   that fails or is killed still keeps what it proved.
 // - **Where the run records, the setup file is listed with no project config.** This puts
 //   `setup.ts` first in each resolved project's `setupFiles`, so it claims a test file before
-//   any other setup runs, and adds it alone to that project's `server.fs.allow`: jsdom and
+//   any other setup runs, marks it to be evaluated again for each test file, as vitest marks
+//   the setup files a config names, and adds it alone to that project's `server.fs.allow`: jsdom and
 //   happy-dom load a setup file through Vite's server as `/@fs/…`, which refuses a file
 //   outside the list. vitest reads `setupFiles` when it serializes a run and Vite reads
 //   `fs.allow` on each request, so a change made after `createVitest` resolves and before
@@ -279,11 +280,33 @@ const verdict = (
   }
 }
 
+/**
+ * The setup file evaluated again for each test file, as vitest evaluates every setup file
+ * its config named: vitest marks those to run through its own module runner as it creates
+ * each project's resolver, before this lists one more. Left out, the published package's
+ * `setup.mjs`, under `node_modules`, is imported by Node itself, which evaluates it once a
+ * process, so a worker under `isolate: false` claims only its first test file. Reached
+ * through vitest's internals; where they are not shaped so, nothing changes, and a later
+ * test file in a worker keeps no print.
+ */
+const inlineSetup = (project: TestProject, file: string): void => {
+  const resolver: unknown = Reflect.get(project, "_resolver")
+  const options: unknown =
+    typeof resolver === "object" && resolver !== null ? Reflect.get(resolver, "options") : undefined
+  const inline: unknown =
+    typeof options === "object" && options !== null
+      ? Reflect.get(options, "inlineFiles")
+      : undefined
+  if (!Array.isArray(inline)) return
+  for (const id of [file, pathToFileURL(file).href]) if (!inline.includes(id)) inline.push(id)
+}
+
 /** The recording setup file first in each project's `setupFiles`, and allowed by its server. */
 const listRecording = (projects: readonly TestProject[], file: string): void => {
   for (const project of projects) {
     const setup = project.config.setupFiles
     if (!setup.includes(file)) setup.unshift(file)
+    inlineSetup(project, file)
     const allow = project.vite.config.server.fs.allow
     if (!allow.includes(file)) allow.push(file)
   }
