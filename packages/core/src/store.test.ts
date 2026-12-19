@@ -221,6 +221,20 @@ describe("the store's prints", () => {
     ).toEqual(new Map([["a.test.ts", "lib.js changed"]]))
   })
 
+  it("says a source file changed outside the functions its process left uncalled", async () => {
+    const dir = project()
+    await printOn(dir, "a.test.ts", 1, true)
+    writeFileSync(join(dir, "lib.js"), `// edited\n${lib(1)}`)
+    expect(await storeIn(dir).misses(KEY, dir)).toEqual(
+      new Map([
+        [
+          "a.test.ts",
+          "lib.js changed outside a function that neither the test nor a test file before it in its process called",
+        ],
+      ]),
+    )
+  })
+
   it("skips a unit that passed on two contents on either, whichever ran last", async () => {
     const dir = project()
     await printOn(dir, "a.test.ts", 1)

@@ -200,12 +200,17 @@ const inputHolds = (
 const holds = (print: Print, cwd: string, texts: string, reading: Reading): boolean =>
   print.inputs.every((input) => inputHolds(input, cwd, texts, reading))
 
-/** What a person is told of an input that no longer agrees with the checkout. */
+/**
+ * What a person is told of an input that no longer agrees with the checkout. A `Code` miss
+ * names the test files before the test in its process too: its print holds what they ran,
+ * so the function an edit landed in may be one only an earlier file called.
+ */
 const missOf = (input: Print["inputs"][number], cwd: string, reading: Reading): string => {
   const path = pathIn(cwd, input.path)
   if (reading.fact(path, input._tag === "Exact" ? input.facet : "content") === "absent")
     return `${input.path} is gone`
-  if (input._tag === "Code") return `${input.path} changed outside a function the test never called`
+  if (input._tag === "Code")
+    return `${input.path} changed outside a function that neither the test nor a test file before it in its process called`
   if (input._tag === "Barrel") return `${input.path} changed beyond the names it exports`
   if (input.facet === "listing") return `the entries of ${input.path} changed`
   if (input.facet === "kind") return `${input.path} is no longer a ${input.value}`
