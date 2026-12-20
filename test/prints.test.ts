@@ -15,7 +15,8 @@ const FILES: Record<string, string> = {
     scripts: { test: "vitest run", lint: "echo linted", verify: "pnpm lint && pnpm test" },
   })}\n`,
   "vitest.config.js": `export default { test: { include: ["*.test.js"] } }\n`,
-  "a.js": "export const a = () => 1\n\nexport function unused() {\n  return 2\n}\n",
+  "a.js":
+    "export const a = () => 1\n\nexport function unused() {\n  return 2\n}\n\nexport const twice = (x) => x * 2\n",
   "b.js": "export const b = () => 2\n",
   "data.json": `{ "c": 3 }\n`,
   "a.test.js": `import { expect, test } from "vitest"
@@ -55,6 +56,10 @@ describe("skore, skipping test files", () => {
 
     // An edit inside a function no test called leaves every print holding.
     edit(dir, "a.js", "return 2", "return 3")
+    expect(counts(run().stdout)).toBe("0 ran, 3 already proven (3 by print)")
+
+    // So does an edit to the last token of an arrow's expression body no test called.
+    edit(dir, "a.js", "x * 2", "x * 4")
     expect(counts(run().stdout)).toBe("0 ran, 3 already proven (3 by print)")
 
     // A file a test reads off disk is an input whole.
@@ -129,6 +134,79 @@ test("d", () => writeFileSync("out.txt", "x"))
         "",
       ].join("\n"),
     )
+  })
+})
+
+/**
+ * Two test files one worker runs in turn, `a.test.js` first, with nothing between them torn
+ * down: each keeps a print, and the second depends on everything the first did.
+ */
+const SHARED: Record<string, string> = {
+  "package.json": `{ "type": "module" }\n`,
+  "vitest.config.js": `class ByName {
+  async shard(files) { return files }
+  async sort(files) { return [...files].sort((x, y) => x.moduleId.localeCompare(y.moduleId)) }
+}
+export default {
+  test: { include: ["*.test.js"], isolate: false, fileParallelism: false, sequence: { sequencer: ByName } },
+}
+`,
+  "lib.js": `export function run(first) {
+  function inner() {
+    return 1
+  }
+  return first ? inner() : 2
+}
+
+export function b() {
+  return 2
+}
+
+export function unused() {
+  return 3
+}
+`,
+  "a.json": `{ "a": 1 }\n`,
+  "a.test.js": `import { readFileSync } from "node:fs"
+import { expect, test } from "vitest"
+import { run } from "./lib.js"
+test("a", () => expect(run(true) + JSON.parse(readFileSync("a.json", "utf8")).a).toBe(2))
+`,
+  "b.test.js": `import { expect, test } from "vitest"
+import { b, run } from "./lib.js"
+test("b", () => expect(run(false) + b()).toBe(4))
+`,
+}
+
+describe("skore, test files that share a process", () => {
+  it("keeps a print of each, the later one holding what the earlier one did", () => {
+    const dir = project(SHARED, true)
+    const run = () => skore(dir, ["--explain", "--", "vitest", "run"]).stdout
+    expect(run()).toContain(
+      [
+        "Why each test file ran:",
+        "  a.test.js — it had no print; a print is kept",
+        "  b.test.js — it had no print; a print is kept",
+        "",
+      ].join("\n"),
+    )
+
+    // An edit inside a function neither file called leaves both prints holding, though V8
+    // reported `unused` only to `a.test.js`.
+    edit(dir, "lib.js", "return 3", "return 4")
+    expect(counts(run())).toBe("0 ran, 2 already proven (2 by print)")
+
+    // `b.test.js` ran after `a.test.js` read `a.json`, in the same process.
+    edit(dir, "a.json", "1", "1 ")
+    expect(counts(run())).toBe("2 ran, 0 already proven")
+
+    // And after `a.test.js` called `inner`, which V8 reports as run only once, to `a.test.js`.
+    edit(dir, "lib.js", "return 1", "return 0 + 1")
+    expect(counts(run())).toBe("2 ran, 0 already proven")
+
+    // `a.test.js` ran before `b.test.js` called `b`, so its print still holds.
+    edit(dir, "lib.js", "  return 2\n}", "  return 1 + 1\n}")
+    expect(counts(run())).toBe("1 ran, 1 already proven (1 by print)")
   })
 })
 

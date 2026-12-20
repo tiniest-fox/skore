@@ -24,7 +24,7 @@
 // written as the assumption it names, and only a machine that trusts skips the unit.
 // Not recorded at all: what a test reads from `process.env`, the clock, and randomness.
 
-import { createHash } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import type { Stats } from "node:fs"
 import type { Server } from "node:net"
 import { Session } from "node:inspector"
@@ -1142,11 +1142,20 @@ const patchNetwork = (): void => {
   wrap(dgram, "createSocket", () => doubt("opened a UDP socket"))
 }
 
-/** Every noted path's facts, hashed now. A path that cannot be hashed is unsure. */
+/** Each fact a recording of this process already carries, by its facet and path. */
+const hashed = new Set<string>()
+
+/**
+ * Every noted path's facts that no recording of this process carries yet, hashed now. A
+ * path that cannot be hashed is unsure.
+ */
 const factsNow = (): Fact[] => {
   const facts: Fact[] = []
   for (const [path, facets] of noted)
     for (const facet of facets) {
+      const key = `${facet}\0${path}`
+      if (hashed.has(key)) continue
+      hashed.add(key)
       const value = factValue(path, facet)
       if (value === undefined) doubt(`read ${path}, which is not a file or a directory`)
       else facts.push({ path, facet, value })
@@ -1255,17 +1264,19 @@ const scriptPath = (url: string): string | undefined => {
 }
 
 let test: string | undefined
-let claims = 0
+let claimed = false
 let before = new Set<string>()
 
+/**
+ * A test file starts. A later file in the same process inherits whatever the files before
+ * it left behind — modules loaded, state they cached, what they read and doubted — so it
+ * claims nothing afresh: the recorder, the coverage and the family's log run on from the
+ * first claim, and its recording is everything since then.
+ */
 const claim = (path: string): void => {
-  claims += 1
-  if (claims > 1) {
-    // A second file in one process inherits whatever the first left behind.
-    recorder = member
-    return
-  }
   test = path
+  if (claimed) return
+  claimed = true
   // A child that is a test runner's worker noted its own start, under its family's temp
   // directories; the test file's facts are only what it reads from here, under its own.
   noted.clear()
@@ -1288,6 +1299,9 @@ const claim = (path: string): void => {
   once("processes", patchProcesses)
   once("network", patchNetwork)
   syncBuiltinESMExports()
+  // A member passes on what its test file's children said only as it folds their log, and
+  // a child started after the last file finished says it after the last fold.
+  if (member !== undefined) process.on("exit", foldFamily)
 }
 
 /** An entry of a family's log, or `undefined` for a line that does not read as one. */
@@ -1364,9 +1378,58 @@ const keptScript = (dir: string, scriptId: string): string | undefined => {
   return generated
 }
 
+interface Reported {
+  readonly span: [number, number]
+  readonly ran: boolean
+}
+
+/**
+ * Each fresh script's functions V8 has reported since the first claim, by script id and
+ * then by range, and whether any take of coverage saw the function run. A take reports a
+ * function as run only once, in the first take after it ran, and leaves out every function
+ * of a script that ran nothing new since the take before: so what a file before this one
+ * called, and what it left uncalled, is only known here. A function seen run once stays run.
+ */
+const ranSince = new Map<string, Map<string, Reported>>()
+
+/** The functions of `script` no file of this process has called since the first claim. */
+const uncalledSince = (script: Covered): [number, number][] => {
+  const functions = ranSince.get(script.scriptId) ?? new Map<string, Reported>()
+  ranSince.set(script.scriptId, functions)
+  for (const f of script.functions) {
+    const [range] = f.ranges
+    if (range === undefined || f.functionName.startsWith("<")) continue
+    const key = `${String(range.startOffset)}:${String(range.endOffset)}`
+    const ran = functions.get(key)?.ran === true || range.count > 0
+    functions.set(key, { span: [range.startOffset, range.endOffset], ran })
+  }
+  return [...functions.values()].flatMap((f) => (f.ran ? [] : [f.span]))
+}
+
+/** The sha-256 of each fresh script's text, by its id, once it is kept. */
+const generatedOf = new Map<string, string>()
+
+/** What the recordings this process wrote carry of each script, by its id, as JSON. */
+const carried = new Map<string, string>()
+
+/** The name this process's recordings share, and how many it has written. */
+let recordings: { readonly name: string; written: number; last?: string } | undefined
+
+/**
+ * A test file ends: write what it depended on, which is everything since the process
+ * claimed its first file. A recording after the process's first carries only what the one
+ * before it did not, and names it, so a worker that runs many files writes each script and
+ * fact once rather than once for every file after it.
+ */
 const finish = (): void => {
   if (recorder === undefined || test === undefined || DIR === undefined) return
   const scripts: UnitRecording["scripts"][number][] = []
+  const carry = (id: string, script: UnitRecording["scripts"][number]): void => {
+    const json = JSON.stringify(script)
+    if (carried.get(id) === json) return
+    carried.set(id, json)
+    scripts.push(script)
+  }
   foldFamily()
   const covered = coverage()
   mkdirSync(join(DIR, "scripts"), { recursive: true })
@@ -1377,42 +1440,44 @@ const finish = (): void => {
     // Its entry's marker stands for it, and the print reads no script of a pinned entry.
     if (pinnedEntry(path) !== undefined) continue
     if (before.has(script.scriptId)) {
-      scripts.push({ path, fresh: false })
+      carry(script.scriptId, { path, fresh: false })
       continue
     }
     // Still listed, so that a script whose file was never hashed is still caught.
     if (!keepsText(path)) {
-      scripts.push({ path, fresh: true })
+      carry(script.scriptId, { path, fresh: true })
       continue
     }
-    const generated = keptScript(DIR, script.scriptId)
+    const generated = generatedOf.get(script.scriptId) ?? keptScript(DIR, script.scriptId)
     if (generated === undefined) {
       doubt(`could not read the code V8 ran for ${path}`)
       continue
     }
-    const uncalled = script.functions.flatMap((f): [number, number][] => {
-      const [range] = f.ranges
-      return range === undefined || range.count > 0 || f.functionName.startsWith("<")
-        ? []
-        : [[range.startOffset, range.endOffset]]
-    })
-    scripts.push({ path, fresh: true, generated, uncalled })
+    generatedOf.set(script.scriptId, generated)
+    const uncalled = uncalledSince(script)
+    carry(script.scriptId, { path, fresh: true, id: script.scriptId, generated, uncalled })
   }
   for (const addon of addons) noteAddon(addon)
   const facts = factsNow()
+  recordings ??= {
+    name: `unit-${String(process.pid)}-${String(workerThreads.threadId)}-${randomUUID().slice(0, 8)}`,
+    written: 0,
+  }
+  recordings.written += 1
+  const name = `${recordings.name}-${String(recordings.written)}.json`
   const recording: UnitRecording = {
     kind: "unit",
     test,
     runner: workerThreads.isMainThread ? process.ppid : process.pid,
+    ...(recordings.last === undefined ? {} : { after: recordings.last }),
     ...(recorder.unsure === undefined ? {} : { unsure: recorder.unsure }),
     ...(recorder.assumes.size === 0 ? {} : { assumes: [...recorder.assumes].sort() }),
     ...(addons.size === 0 ? {} : { addons: [...addons].sort() }),
     scripts,
     facts,
   }
-  writeRecording(`unit-${String(process.pid)}-${String(workerThreads.threadId)}.json`, recording)
-  recorder = member
-  unitLog = undefined
+  writeRecording(name, recording)
+  recordings.last = name
 }
 
 // ---- The runner ----

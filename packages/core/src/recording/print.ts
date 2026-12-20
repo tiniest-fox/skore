@@ -4,7 +4,7 @@
 // A print holds every path as the checkout names it, so the paths are rewritten on the way
 // in by `within`, which the adapter supplies: this file builds no path.
 
-import { allowedSpans, type Span } from "./allowance.ts"
+import { type Allowed, allowedSpans, type Span } from "./allowance.ts"
 import { isBarrel } from "./barrel.ts"
 import { eligible, pnpmStore, UNPINNED } from "./rules.ts"
 import { inlineMap } from "./source-map.ts"
@@ -47,28 +47,37 @@ const merged = (facts: readonly Fact[]): Map<string, Fact> | string => {
   return byKey
 }
 
+const NONE: Allowed = { blocks: [], expressions: [] }
+
+/** The spans in both lists. */
+const common = (a: readonly Span[], b: readonly Span[]): readonly Span[] =>
+  a.filter(([x, y]) => b.some(([z, w]) => x === z && y === w))
+
 /** The spans every script of `path` leaves uncalled: a span called in any one is not. */
 const spansFor = (
   scripts: readonly UnitRecording["scripts"][number][],
   original: string,
   sources: PrintSources,
-): readonly Span[] => {
-  let common: readonly Span[] | undefined
+): Allowed => {
+  let held: Allowed | undefined
   for (const script of scripts) {
     const generated =
       script.generated === undefined ? undefined : sources.generated(script.generated)
-    if (!script.fresh || generated === undefined || script.uncalled === undefined) return []
+    if (!script.fresh || generated === undefined || script.uncalled === undefined) return NONE
     const map = generated === original ? undefined : inlineMap(generated, original)
     // A compiled file with no map of its own cannot be followed back, and is kept whole.
-    if (generated !== original && map === undefined) return []
-    if (map?.sourceContent !== undefined && map.sourceContent !== original) return []
-    const spans = allowedSpans(generated, script.uncalled, map)
-    common =
-      common === undefined
+    if (generated !== original && map === undefined) return NONE
+    if (map?.sourceContent !== undefined && map.sourceContent !== original) return NONE
+    const spans = allowedSpans(generated, original, script.uncalled, map)
+    held =
+      held === undefined
         ? spans
-        : common.filter(([a, b]) => spans.some(([c, d]) => a === c && b === d))
+        : {
+            blocks: common(held.blocks, spans.blocks),
+            expressions: common(held.expressions, spans.expressions),
+          }
   }
-  return common ?? []
+  return held ?? NONE
 }
 
 /**
@@ -91,9 +100,15 @@ const codeOf = (
     const barrel: Barrel = { _tag: "Barrel", path: fact.path, sha: fact.value, loaded }
     return { input: barrel, text: original }
   }
-  const allowed = spansFor(scripts, original, sources)
-  if (allowed.length === 0) return { input: exact }
-  const code: Code = { _tag: "Code", path: fact.path, sha: fact.value, allowed }
+  const { blocks, expressions } = spansFor(scripts, original, sources)
+  if (blocks.length === 0 && expressions.length === 0) return { input: exact }
+  const code: Code = {
+    _tag: "Code",
+    path: fact.path,
+    sha: fact.value,
+    allowed: blocks,
+    ...(expressions.length === 0 ? {} : { expressions }),
+  }
   return { input: code, text: original }
 }
 
@@ -163,6 +178,31 @@ const lockfilesOf = (
     if (lockfile !== undefined) standing.set(sources.within(fact.path), lockfile)
   }
   return standing
+}
+
+/**
+ * A process's recording of a later test file joined onto what the files before it in that
+ * process left, `earlier`, which is itself joined: the later file's whole recording. A
+ * script the later recording carries again under its `id` replaces the earlier entry,
+ * since V8's account of which of its functions ran only grows.
+ */
+export const joined = (earlier: UnitRecording, later: UnitRecording): UnitRecording => {
+  const scripts = new Map<string | number, UnitRecording["scripts"][number]>()
+  for (const [at, script] of [...earlier.scripts, ...later.scripts].entries())
+    scripts.set(script.id ?? at, script)
+  const unsure = earlier.unsure ?? later.unsure
+  const assumes = [...new Set([...(earlier.assumes ?? []), ...(later.assumes ?? [])])].toSorted()
+  const addons = [...new Set([...(earlier.addons ?? []), ...(later.addons ?? [])])].toSorted()
+  return {
+    kind: "unit",
+    test: later.test,
+    runner: later.runner,
+    ...(unsure === undefined ? {} : { unsure }),
+    ...(assumes.length === 0 ? {} : { assumes }),
+    ...(addons.length === 0 ? {} : { addons }),
+    scripts: [...scripts.values()],
+    facts: [...earlier.facts, ...later.facts],
+  }
 }
 
 /**

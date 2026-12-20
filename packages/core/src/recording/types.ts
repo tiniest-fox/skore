@@ -30,17 +30,21 @@ export interface Fact {
 /**
  * A script V8 ran in the test file's process.
  *
- * `fresh` is a script parsed after the test file was claimed, so every call to its
- * functions happened on this test file's behalf. A script that was already loaded keeps
- * whatever its earlier calls left behind, so only its whole text can stand for it.
+ * `fresh` is a script parsed after the process claimed its first test file, so every call
+ * to its functions happened on behalf of that file or one after it in the same process. A
+ * script that was already loaded keeps whatever its earlier calls left behind, so only its
+ * whole text can stand for it.
  *
  * `generated` is the sha-256 of the text V8 compiled, kept under `scripts/` beside the
  * manifest, and `uncalled` the `[start, end)` offsets in that text of every function V8
- * counted no call to. Both are only on a fresh script.
+ * counted no call to since the first claim. Both are only on a fresh script. `id` is V8's
+ * id for a fresh script in its process: a later recording of the same process that
+ * carries the script again carries it under the same `id`, and replaces the entry.
  */
 export interface Script {
   readonly path: string
   readonly fresh: boolean
+  readonly id?: string
   readonly generated?: string
   readonly uncalled?: readonly (readonly [number, number])[]
 }
@@ -91,11 +95,19 @@ export const LOCKFILES = [
  * thing the hook could not account for, and a unit with one is never skipped. `assumes`
  * is every assumption it leaned on instead. `addons` is every native addon its process
  * loaded, whose own reads no hook sees; each is also a `content` fact.
+ *
+ * A process that runs more than one test file writes one recording for each, and each
+ * test file depends on everything the files before it in that process did. So a recording
+ * names the one its process wrote before it in `after`, by its file name in the same
+ * directory, and carries only the scripts and facts that one did not: the test file's
+ * whole recording is the chain joined, as `joined` in `print.ts` joins it. `unsure`,
+ * `assumes` and `addons` are whole in every recording.
  */
 export interface UnitRecording {
   readonly kind: "unit"
   readonly test: string
   readonly runner: number
+  readonly after?: string
   readonly unsure?: string
   readonly assumes?: readonly Assumption[]
   readonly addons?: readonly string[]
@@ -115,14 +127,19 @@ export type Recording = UnitRecording | RunnerRecording
 
 /**
  * A source file whose text may differ from the recorded one and still match: every edit
- * has to fall inside one of `allowed`, the `[start, end)` offsets in the recorded text of
- * the body of a function that was never called. The recorded text is kept by `sha`.
+ * has to fall inside the body of a function that was never called, as `[start, end)`
+ * offsets in the recorded text — inside the braces of a block body in `allowed`, or over
+ * an arrow's expression body in `expressions`. The recorded text is kept by `sha`.
+ *
+ * `expressions` is a field of its own so that a skore which does not know it reads past
+ * it, and holds such an edit to the stricter rule: the file changed.
  */
 export interface Code {
   readonly _tag: "Code"
   readonly path: string
   readonly sha: string
   readonly allowed: readonly (readonly [number, number])[]
+  readonly expressions?: readonly (readonly [number, number])[]
 }
 
 /**
