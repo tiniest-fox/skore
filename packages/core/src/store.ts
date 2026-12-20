@@ -5,9 +5,9 @@
 // inputs were recorded from, by sha, which a later checkout is diffed against. A copy of
 // `prints/` laid out the same way is what `packed` hands out and `adopt` takes in.
 //
-// Passes and unit files are never pruned: a pass is an empty file, a unit file is the lines
-// its run wrote, and a key nothing will ask for again costs one directory entry. Prints
-// are, because every worktree shares them.
+// Passes, unit files and kill records are never pruned: a pass is an empty file, a unit
+// file is the lines its run wrote, a kill record is a few names, and a key nothing will ask
+// for again costs one directory entry. Prints are, because every worktree shares them.
 //
 // **Each writer of units has a file of its own**, which nothing writes once that writer is
 // done. A stage appends to its file as each unit passes, so a killed one can leave a last
@@ -20,6 +20,11 @@
 // print goes first once it has more than `PRINTS_PER_UNIT`, and a print is used when it is
 // written, adopted or skipped on: its modified time is that use. A text goes when the
 // print evicted last naming it does.
+//
+// **A kill record is kept under `kills/<print key>/`**, one file per mutant: what the Stryker
+// plugin stores for a mutant a test killed, naming the prints its covering test files had
+// then. It shares the prints' key, since it is only as good as they are, and is replaced
+// whole when the same mutant is killed again.
 
 import { spawnSync } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
@@ -29,12 +34,13 @@ import {
   mkdir,
   readdir,
   readFile,
+  rename,
   rm,
   stat as statFile,
   utimes,
   writeFile,
 } from "node:fs/promises"
-import { dirname, isAbsolute, join, relative, sep } from "node:path"
+import { basename, dirname, isAbsolute, join, relative, sep } from "node:path"
 import { lastTreeKey } from "./keys.ts"
 import { type Machine, THIS_MACHINE } from "./machine.ts"
 import { barrelGrows } from "./recording/barrel.ts"
@@ -44,6 +50,7 @@ import { factValueWith } from "./recording/facts.ts"
 import { joined, type Printed, printOf } from "./recording/print.ts"
 import { acceptedOn } from "./recording/trust.ts"
 import type { Assumption, Facet, Print, RunnerRecording, UnitRecording } from "./recording/types.ts"
+import { commonDir } from "./tree.ts"
 
 /** One file of a packed copy of the prints: its name inside `prints/`, and where it is now. */
 export interface PackedFile {
@@ -71,6 +78,26 @@ export interface Store {
   readonly unitsFile: (key: string) => Promise<string>
   /** The units whose prints under a print key still hold in the checkout at `cwd`. */
   readonly printed: (key: string, cwd: string) => Promise<readonly string[]>
+  /**
+   * Which prints under a print key still hold in the checkout at `cwd`: the name of each,
+   * by its unit. A name stays a print's while it is kept, since it is made of its inputs.
+   */
+  readonly holding: (key: string, cwd: string) => Promise<ReadonlyMap<string, readonly string[]>>
+  /**
+   * The state now of every input of the print `name` under a print key, in the checkout at
+   * `cwd`: a sha of each input's fact as it stands, with no allowance for an uncalled
+   * function or a barrel's new names, so it changes with any byte of any input. With it,
+   * the path of each input. `undefined` where the print is gone or does not decode.
+   */
+  readonly snapshot: (
+    key: string,
+    name: string,
+    cwd: string,
+  ) => Promise<{ readonly sha: string; readonly paths: readonly string[] } | undefined>
+  /** The kill record kept under a print key for `mutant`, an identity of the caller's. */
+  readonly kill: (key: string, mutant: string) => Promise<string | undefined>
+  /** Keep `record` as `mutant`'s kill record under a print key, in place of any before it. */
+  readonly keepKill: (key: string, mutant: string, record: string) => Promise<void>
   /**
    * Why each unit under a print key that has prints holds none in the checkout at `cwd`:
    * the first input of its most recently used print that no longer agrees.
@@ -565,13 +592,15 @@ const heldAmong = async (
 }
 
 /**
- * Mark `held` used, so they outlive prints nobody skips on, and answer their units once
- * each. A print pruned meanwhile is left gone: marking it costs nothing it could save.
+ * Mark `held` used, so they outlive prints nobody skips on, and answer the name of each, by
+ * its unit. A print pruned meanwhile is left gone: marking it costs nothing it could save.
  */
-const used = async (held: readonly Kept[]): Promise<readonly string[]> => {
+const used = async (held: readonly Kept[]): Promise<ReadonlyMap<string, readonly string[]>> => {
   const now = new Date()
   await Promise.all(held.map((k) => utimes(k.path, now, now).catch(() => undefined)))
-  return [...new Set(held.map((k) => k.unit))]
+  const names = new Map<string, string[]>()
+  for (const k of held) names.set(k.unit, [...(names.get(k.unit) ?? []), basename(k.path)])
+  return names
 }
 
 /**
@@ -638,6 +667,19 @@ export const openStore = (dir: string, machine: Machine = THIS_MACHINE): Store =
     return join(units, key, randomUUID())
   }
   const places: Places = { prints: join(dir, "prints"), texts: join(dir, "prints", "texts") }
+  const kills = join(dir, "kills")
+  const holdingIn = async (
+    key: string,
+    cwd: string,
+  ): Promise<ReadonlyMap<string, readonly string[]>> => {
+    const at = join(places.prints, key)
+    const paths = (await readdir(at).catch(() => [])).map((name) => join(at, name))
+    const reading = readingHere()
+    const held = await heldAmong(paths, acceptedOn(machine.trusts), (print) =>
+      holds(print, cwd, places.texts, reading),
+    )
+    return used(held)
+  }
   return {
     dir,
     machine,
@@ -659,14 +701,28 @@ export const openStore = (dir: string, machine: Machine = THIS_MACHINE): Store =
       await writeFile(await ownFile(key), proved.map((u) => `${u}\n`).join(""))
     },
     unitsFile: ownFile,
-    printed: async (key, cwd) => {
-      const at = join(places.prints, key)
-      const paths = (await readdir(at).catch(() => [])).map((name) => join(at, name))
+    printed: async (key, cwd) => [...(await holdingIn(key, cwd)).keys()],
+    holding: holdingIn,
+    snapshot: async (key, name, cwd) => {
+      const print = parsed(await textOrEmpty(join(places.prints, key, basename(name))), decodePrint)
+      if (print === undefined) return undefined
       const reading = readingHere()
-      const held = await heldAmong(paths, acceptedOn(machine.trusts), (print) =>
-        holds(print, cwd, places.texts, reading),
-      )
-      return used(held)
+      const paths = print.inputs.map((input) => pathIn(cwd, input.path))
+      const facts = print.inputs.map((input, at) => {
+        const facet = input._tag === "Exact" ? input.facet : "content"
+        return [input.path, facet, reading.fact(paths[at] ?? "", facet) ?? "unread"]
+      })
+      return { sha: sha(JSON.stringify([facts, print.assumes ?? []])), paths }
+    },
+    kill: async (key, mutant) =>
+      (await textOrEmpty(join(kills, key, `${sha(mutant)}.json`))) || undefined,
+    keepKill: async (key, mutant, record) => {
+      await mkdir(join(kills, key), { recursive: true })
+      // Written aside and renamed, so a worker reading it never sees half a record.
+      const path = join(kills, key, `${sha(mutant)}.json`)
+      const aside = `${path}.${randomUUID()}`
+      await writeFile(aside, record)
+      await rename(aside, path)
     },
     misses: async (key, cwd) => {
       const at = join(places.prints, key)
@@ -700,4 +756,13 @@ export const openStore = (dir: string, machine: Machine = THIS_MACHINE): Store =
     packed: async (key, of) => (await packedIn(places.prints, key, of)).files,
     adopt: (key, from) => adoptInto(places.prints, from, key),
   }
+}
+
+/** Where records are kept: the repository's common directory, which every worktree shares. */
+export const storeDir = (root: string, given: string | undefined): string => {
+  if (given !== undefined) return given
+  const common = commonDir(root)
+  return common === undefined
+    ? join(root, "node_modules", ".cache", "skore")
+    : join(common, "skore")
 }

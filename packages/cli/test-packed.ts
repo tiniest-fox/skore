@@ -1,6 +1,8 @@
 // Runs the flow tests against the package as npm would install it: `dist/` packed, the
-// tarball installed into a project of its own, and the `skore` command npm linked
-// for it handed to the flows through `SKORE_TEST_CLI`. Run `pnpm build` first.
+// tarball installed into a project of its own, and the `skore` command npm linked for it
+// handed to the flows through `SKORE_TEST_CLI`, and its Stryker plugin through
+// `SKORE_TEST_STRYKER`. Run `pnpm build` first. Before the flows, the project imports the
+// plugin as a Stryker config names it, `@tiniestfox/skore/stryker.mjs`.
 //
 // Installed under `node_modules` is where Node refuses to strip types, so a bundle that
 // still reached for a `.ts` file fails here and nowhere else.
@@ -33,12 +35,24 @@ try {
   if (typeof file !== "string") throw new Error("npm pack named no tarball")
   writeFileSync(join(dir, "package.json"), `${JSON.stringify({ private: true })}\n`)
   must("npm", ["install", "--no-audit", "--no-fund", "--omit=peer", join(dir, file)], dir)
+  const names = must(
+    process.execPath,
+    [
+      "--input-type=module",
+      "--eval",
+      'const m = await import("@tiniestfox/skore/stryker.mjs"); console.log(m.strykerPlugins.map((p) => `${p.kind} ${p.name}`).join(", "))',
+    ],
+    dir,
+  )
+  if (names.trim() !== "TestRunner skore, Reporter skore")
+    throw new Error(`@tiniestfox/skore/stryker.mjs declares ${names.trim() || "no plugins"}`)
   const ran = spawnSync("pnpm", ["exec", "vitest", "run", "--project", "flows"], {
     cwd: ROOT,
     stdio: "inherit",
     env: {
       ...process.env,
       SKORE_TEST_CLI: join(dir, "node_modules", ".bin", "skore"),
+      SKORE_TEST_STRYKER: join(dir, "node_modules", "@tiniestfox", "skore", "stryker.mjs"),
     },
   })
   process.exitCode = ran.status ?? 1

@@ -63,7 +63,7 @@ export const project = (files: Readonly<Record<string, string>>, repo = false): 
  * suite is handed its own unit files and the hook; a fixture run that inherited them would
  * skip what the outer list names, and record into the outer run.
  */
-const ownEnv = (): NodeJS.ProcessEnv =>
+export const ownEnv = (): NodeJS.ProcessEnv =>
   Object.fromEntries(
     Object.entries(process.env).filter(
       ([name]) =>

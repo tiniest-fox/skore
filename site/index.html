@@ -42,6 +42,9 @@
           <li>
             <a href="#limits"><span class="num">7</span>Know when it can be wrong</a>
           </li>
+          <li>
+            <a href="#stryker"><span class="num">8</span>Reuse Stryker's kills</a>
+          </li>
           <li><a href="#options">Options, A to Z</a></li>
         </ol>
       </nav>
@@ -107,6 +110,9 @@
               </li>
               <li>
                 <a href="#limits"><span class="num">7</span>Know when it can be wrong</a>
+              </li>
+              <li>
+                <a href="#stryker"><span class="num">8</span>Reuse Stryker's kills</a>
               </li>
               <li><a href="#options">Options, A to Z</a></li>
             </ol>
@@ -199,6 +205,10 @@
             <li>
               The rspec plugin needs RSpec 3. skore itself still needs Node 24, even in a Ruby
               project.
+            </li>
+            <li>
+              The Stryker plugin needs Stryker 10 and its vitest runner,
+              @stryker-mutator/vitest-runner.
             </li>
             <li>npm has one package, @tiniestfox/skore, with no dependencies.</li>
           </ul>
@@ -789,6 +799,12 @@
             A tool given <a class="optlink" href="#opt-seal"><code>--seal</code></a> may run in a
             directory the test made, and the test is still printed.
           </p>
+          <h3>A reused Stryker kill does not see what only the mutant loads.</h3>
+          <p>
+            The Stryker plugin checks every module and file each covering test loaded without the
+            mutant. A module or file that only the mutated code loads or reads is in no print, so a
+            change to it alone does not rerun the mutant.
+          </p>
           <table class="opts" aria-label="Options used here">
             <tbody>
               <tr>
@@ -799,6 +815,55 @@
               </tr>
             </tbody>
           </table>
+        </section>
+        <section id="stryker">
+          <h2><span class="num">8</span>Reuse Stryker's kills</h2>
+          <p class="goal">
+            Run Stryker again without running the mutants your tests already killed.
+          </p>
+          <p>
+            The Stryker plugin wraps Stryker's vitest runner. It reuses a killed mutant's result
+            only under a strict hold: the test files that Stryker's per-test coverage says reach the
+            mutant are exactly the ones that reached it at the kill, and every module and file each
+            of them loaded is byte for byte what it was at the kill. So any edit to a mutated file,
+            a comment included, reruns every mutant in it. Survivors, timeouts, uncovered mutants,
+            static mutants and new mutants always run.
+          </p>
+          <p>
+            It reads the prints that the project's own skore vitest run keeps. Run that first, from
+            the directory Stryker runs in, under the label that the Stryker config names:
+          </p>
+          <pre
+            class="term"
+          ><span class="ln"><span class="prompt">$</span> skore --label unit -- vitest run</span><span class="ln"><span class="prompt">$</span> npx stryker run</span></pre>
+          <p>In stryker.config.json:</p>
+          <pre
+            class="term"
+          ><span class="ln">{</span><span class="ln">  "plugins": ["@stryker-mutator/vitest-runner", "@tiniestfox/skore/stryker.mjs"],</span><span class="ln">  "testRunner": "skore",</span><span class="ln">  "coverageAnalysis": "perTest",</span><span class="ln">  "reporters": ["clear-text", "skore"],</span><span class="ln">  "skore": { "label": "unit" }</span><span class="ln">}</span></pre>
+          <ul>
+            <li>
+              skore.label is the label of the skore vitest run. Without it, every mutant runs.
+            </li>
+            <li>
+              skore.seal lists the tools that run's
+              <a class="optlink" href="#opt-seal"><code>--seal</code></a> names, and skore.store is
+              its <a class="optlink" href="#opt-store"><code>--store</code></a
+              >, from the root. Each must match, or no print is found.
+            </li>
+            <li>A coverageAnalysis other than perTest runs every mutant.</li>
+            <li>Kills are kept in the store, beside the prints, so every worktree shares them.</li>
+            <li>
+              Stryker's own --incremental settles results before the plugin sees them, so the plugin
+              cannot vouch for those.
+            </li>
+          </ul>
+          <p>
+            The skore reporter prints one line at the end of the run, and says why where nothing
+            could be reused:
+          </p>
+          <pre
+            class="term"
+          ><span class="ln">skore: &lt;N&gt; kills reused, &lt;M&gt; mutants ran</span><span class="ln">skore: 0 kills reused, &lt;M&gt; mutants ran — no kill reused: the Stryker config names no skore.label</span></pre>
         </section>
         <section id="options">
           <h2>Options, A to Z</h2>

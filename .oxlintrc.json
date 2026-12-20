@@ -126,6 +126,36 @@
       "excludeFiles": ["**/*.test.ts"]
     },
     {
+      "files": ["packages/stryker/src/**/*.ts"],
+      "rules": {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "@skore/vitest",
+                  "@skore/vitest/*",
+                  "@skore/rspec",
+                  "@skore/rspec/*",
+                  "vitest",
+                  "vitest/*",
+                  "yaml",
+                  "@stryker-mutator/core",
+                  "@stryker-mutator/core/*",
+                  "@stryker-mutator/vitest-runner",
+                  "@stryker-mutator/vitest-runner/*"
+                ],
+                "allowTypeImports": true,
+                "message": "The Stryker plugin loads into the project's Stryker, from wherever skore is installed. Import only Node's built-ins, @skore/core and @stryker-mutator/api, which the bundle holds; the project's vitest runner is imported from the project at run time."
+              }
+            ]
+          }
+        ]
+      },
+      "excludeFiles": ["**/*.test.ts"]
+    },
+    {
       "files": [
         "packages/cli/src/**/*.ts",
         "packages/cli/build.ts",

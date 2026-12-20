@@ -9,7 +9,7 @@ It was extracted from Orkestra's check caching so it can run without Orkestra: t
 - README: https://github.com/tiniest-fox/skore#readme
 - llms.txt: https://skore.tiniestfox.com/llms.txt
 
-Tasks: 1. Run it · 2. Find out why a file ran · 3. Share proofs with CI · 4. Run only the related tests · 5. Keep two commands' records apart, or together · 6. Turn recording off · 7. Know when it can be wrong. Every option, A to Z, is at the end.
+Tasks: 1. Run it · 2. Find out why a file ran · 3. Share proofs with CI · 4. Run only the related tests · 5. Keep two commands' records apart, or together · 6. Turn recording off · 7. Know when it can be wrong · 8. Reuse Stryker's kills. Every option, A to Z, is at the end.
 
 ## Glossary
 
@@ -34,6 +34,7 @@ Install it, wrap the test command, and read what it prints.
 - Node 24 or later.
 - The vitest plugin needs vitest 4 or 5.
 - The rspec plugin needs RSpec 3. skore itself still needs Node 24, even in a Ruby project.
+- The Stryker plugin needs Stryker 10 and its vitest runner, @stryker-mutator/vitest-runner.
 - npm has one package, @tiniestfox/skore, with no dependencies.
 
 ### Wrap the command
@@ -313,7 +314,43 @@ Such as "the installed packages are what the lockfile says". A print names each 
 
 A tool given `--seal` may run in a directory the test made, and the test is still printed.
 
+### A reused Stryker kill does not see what only the mutant loads.
+
+The Stryker plugin checks every module and file each covering test loaded without the mutant. A module or file that only the mutated code loads or reads is in no print, so a change to it alone does not rerun the mutant.
+
 Options: --seal <tool>
+
+## 8. Reuse Stryker's kills
+
+Run Stryker again without running the mutants your tests already killed.
+
+The Stryker plugin wraps Stryker's vitest runner. It reuses a killed mutant's result only under a strict hold: the test files that Stryker's per-test coverage says reach the mutant are exactly the ones that reached it at the kill, and every module and file each of them loaded is byte for byte what it was at the kill. So any edit to a mutated file, a comment included, reruns every mutant in it. Survivors, timeouts, uncovered mutants, static mutants and new mutants always run.
+
+It reads the prints that the project's own skore vitest run keeps. Run that first, from the directory Stryker runs in, under the label that the Stryker config names:
+
+    $ skore --label unit -- vitest run
+    $ npx stryker run
+
+In stryker.config.json:
+
+    {
+      "plugins": ["@stryker-mutator/vitest-runner", "@tiniestfox/skore/stryker.mjs"],
+      "testRunner": "skore",
+      "coverageAnalysis": "perTest",
+      "reporters": ["clear-text", "skore"],
+      "skore": { "label": "unit" }
+    }
+
+- skore.label is the label of the skore vitest run. Without it, every mutant runs.
+- skore.seal lists the tools that run's `--seal` names, and skore.store is its `--store`, from the root. Each must match, or no print is found.
+- A coverageAnalysis other than perTest runs every mutant.
+- Kills are kept in the store, beside the prints, so every worktree shares them.
+- Stryker's own --incremental settles results before the plugin sees them, so the plugin cannot vouch for those.
+
+The skore reporter prints one line at the end of the run, and says why where nothing could be reused:
+
+    skore: <N> kills reused, <M> mutants ran
+    skore: 0 kills reused, <M> mutants ran — no kill reused: the Stryker config names no skore.label
 
 ## Options, A to Z
 
