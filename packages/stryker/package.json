@@ -1,0 +1,19 @@
+{
+  "name": "@skore/stryker",
+  "version": "0.1.0",
+  "description": "The skore test runner and reporter plugins for Stryker.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    "./*": {
+      "types": "./src/*.ts",
+      "default": "./src/*.ts"
+    }
+  },
+  "dependencies": {
+    "@skore/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@stryker-mutator/api": "^10.2.0"
+  }
+}

@@ -5,7 +5,7 @@ extracted from Orkestra's check caching so it can run without Orkestra: the scor
 orchestra plays from, and the score your work has already earned.
 
 ```bash
-pnpm add -D @tiniestfox/skore # Node 24 or later; vitest 4 or 5 for the vitest plugin; RSpec 3 for the rspec plugin
+pnpm add -D @tiniestfox/skore # Node 24 or later; vitest 4 or 5 for the vitest plugin; RSpec 3 for the rspec plugin; Stryker 10 for the Stryker plugin
 ```
 
 ```bash
@@ -135,18 +135,63 @@ A print is used only on a machine with the same OS and architecture, and a unit 
 on the same platform (or the same OS, under `--across os`), so records from a macOS laptop
 skip nothing on a Linux runner.
 
+## Stryker
+
+The Stryker plugin reuses a killed mutant's result while nothing the kill depends on has
+changed, so a mutation run on changed files runs only what it has to. It wraps Stryker's
+vitest runner, and reads the prints that the project's own skore vitest run keeps:
+
+```bash
+skore --label unit -- vitest run # from the directory Stryker runs in
+npx stryker run
+```
+
+```json
+{
+  "plugins": ["@stryker-mutator/vitest-runner", "@tiniestfox/skore/stryker.mjs"],
+  "testRunner": "skore",
+  "coverageAnalysis": "perTest",
+  "reporters": ["clear-text", "skore"],
+  "skore": { "label": "unit" }
+}
+```
+
+A kill is reused while both of these hold:
+
+- The text of the smallest function that contains the mutant is unchanged, or the whole file's
+  for top-level code. Where the mutant sits in that text, its mutator and its replacement are
+  part of what is matched.
+- Every test file that Stryker's per-test coverage says reaches the mutant has a print holding
+  now that it also had at the kill. A helper the test runs that changed breaks that print, so
+  every mutant the test reaches runs again.
+
+Everything else runs: survivors, timeouts, mutants no test reaches, new mutants, and static
+mutants, which Stryker gives no per-test coverage. So does every mutant of a run without
+`skore.label`, or with a `coverageAnalysis` other than `perTest`. `skore.label` must be the
+label of the skore vitest run; `skore.seal` lists the tools its `--seal` names, and
+`skore.store` is its `--store`, from the root. Test files are named from the directory
+Stryker runs in, as skore names them from the one it runs in, so both run from the same one.
+Kill records are kept in the store under the prints' key, so every worktree shares them.
+Stryker's own `--incremental` settles results before the plugin sees them, so the plugin
+cannot vouch for those.
+
+The `skore` reporter prints one line at the end of the run:
+`skore: 4 kills reused, 2 mutants ran`. Where no kill was reused, it adds why, when it knows:
+no `skore.label`, no per-test coverage, or no print under the label holding.
+
 ## Packages
 
-npm has one package, `@tiniestfox/skore`, with no dependencies: a bundle of the four workspace
+npm has one package, `@tiniestfox/skore`, with no dependencies: a bundle of the five workspace
 packages below, and the rspec plugin's Ruby file beside it. In this repository they are kept
 apart:
 
-| Package         | Contents                                                                                                                                    |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@skore/core`   | the recording hook, prints, the store, keys, the tree hash, sessions, and the plugin interfaces. No runtime dependencies.                   |
-| `@skore/vitest` | the vitest runner plugin: its setup file, the process that runs vitest through its Node API, the failure report, and `--related` selection. |
-| `@skore/rspec`  | the RSpec runner plugin, and `rspec-units.rb`, the file it has the project's RSpec require. Unit proofs only.                               |
-| `skore`         | the CLI: the pnpm resolver, unclaimed stages, the run loop, and `proofs`.                                                                   |
+| Package          | Contents                                                                                                                                                    |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@skore/core`    | the recording hook, prints, the store, keys, the tree hash, sessions, and the plugin interfaces. No runtime dependencies.                                   |
+| `@skore/vitest`  | the vitest runner plugin: its setup file, the process that runs vitest through its Node API, the failure report, and `--related` selection.                 |
+| `@skore/rspec`   | the RSpec runner plugin, and `rspec-units.rb`, the file it has the project's RSpec require. Unit proofs only.                                               |
+| `@skore/stryker` | the Stryker plugins, shipped as `stryker.mjs`: the `skore` test runner, which wraps the project's vitest runner and reuses kills, and the `skore` reporter. |
+| `skore`          | the CLI: the pnpm resolver, unclaimed stages, the run loop, and `proofs`.                                                                                   |
 
 There are two kinds of plugin:
 

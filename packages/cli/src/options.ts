@@ -1,8 +1,6 @@
-// The arguments of a run, and where its records are kept.
+// The arguments of a run.
 
-import { join } from "node:path"
 import { ACROSS, type Across } from "@skore/core/machine"
-import { commonDir } from "@skore/core/tree"
 import { Refused } from "./refused.ts"
 
 export const USAGE = `usage: skore [options] <command>…
@@ -113,13 +111,4 @@ export const parse = (args: readonly string[]): Parsed => {
     store: one("--store"),
     explain: switches.has("--explain"),
   }
-}
-
-/** Where records are kept: the repository's common directory, which every worktree shares. */
-export const storeDir = (root: string, given: string | undefined): string => {
-  if (given !== undefined) return given
-  const common = commonDir(root)
-  return common === undefined
-    ? join(root, "node_modules", ".cache", "skore")
-    : join(common, "skore")
 }

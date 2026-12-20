@@ -244,6 +244,32 @@ describe("the store's prints", () => {
     expect(await printedOn(dir, 3)).toEqual([])
   })
 
+  it("names which print of a unit holds, so a later lookup can ask for the same one", async () => {
+    const dir = project()
+    await printOn(dir, "a.test.ts", 1)
+    await printOn(dir, "a.test.ts", 2)
+    const on1 = printsOf(dir, "a.test.ts").get(1) ?? ""
+    writeFileSync(join(dir, "lib.js"), lib(1))
+    expect(await storeIn(dir).holding(KEY, dir)).toEqual(
+      new Map([["a.test.ts", [on1.slice(on1.lastIndexOf("/") + 1)]]]),
+    )
+    writeFileSync(join(dir, "lib.js"), lib(3))
+    expect(await storeIn(dir).holding(KEY, dir)).toEqual(new Map())
+  })
+
+  it("keeps one kill record per mutant under a print key, the last one kept", async () => {
+    const dir = project()
+    expect(await storeIn(dir).kill(KEY, "mutant")).toBeUndefined()
+    await storeIn(dir).keepKill(KEY, "mutant", "first")
+    await storeIn(dir).keepKill(KEY, "mutant", "second")
+    expect({
+      kept: await storeIn(dir).kill(KEY, "mutant"),
+      other: await storeIn(dir).kill(KEY, "other"),
+      elsewhere: await storeIn(dir).kill("other-key", "mutant"),
+      files: readdirSync(join(dir, "store", "kills", KEY)).length,
+    }).toEqual({ kept: "second", other: undefined, elsewhere: undefined, files: 1 })
+  })
+
   it("drops the least recently used print past ten, and a print skipped on counts as used", async () => {
     const dir = project()
     await printEach(dir, "a.test.ts", upTo(10))

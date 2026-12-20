@@ -17,6 +17,8 @@
     "verify": "pnpm fmt:check && pnpm check && pnpm lint && pnpm knip && pnpm test"
   },
   "devDependencies": {
+    "@stryker-mutator/core": "^10.2.0",
+    "@stryker-mutator/vitest-runner": "^10.2.0",
     "@types/node": "^26.1.1",
     "esbuild": "0.28.1",
     "happy-dom": "^20.14.5",

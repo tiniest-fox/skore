@@ -17,18 +17,22 @@ in that repository.
 
 ## The code
 
-| Package           | Where it runs                                                                                       |
-| ----------------- | --------------------------------------------------------------------------------------------------- |
-| `packages/core`   | the CLI process, except `src/hook/`, which runs inside every Node process of the project's test run |
-| `packages/vitest` | the CLI process, except `src/setup.ts` and `src/vitest-stage.ts`, which run in the project's vitest |
-| `packages/rspec`  | the CLI process, except `src/rspec-units.rb`, which runs inside the project's RSpec, in Ruby        |
-| `packages/cli`    | the CLI process                                                                                     |
+| Package            | Where it runs                                                                                        |
+| ------------------ | ---------------------------------------------------------------------------------------------------- |
+| `packages/core`    | the CLI process, except `src/hook/`, which runs inside every Node process of the project's test run  |
+| `packages/vitest`  | the CLI process, except `src/setup.ts` and `src/vitest-stage.ts`, which run in the project's vitest  |
+| `packages/rspec`   | the CLI process, except `src/rspec-units.rb`, which runs inside the project's RSpec, in Ruby         |
+| `packages/stryker` | the project's Stryker: its own process and each test runner worker, from wherever skore is installed |
+| `packages/cli`     | the CLI process                                                                                      |
 
 **Code that runs inside the project's processes imports nothing of ours.** The hook and
 the vitest setup file load into a project whose `node_modules` has no `@skore/*`, so an
 import there breaks every run. oxlint enforces this, as it enforces that
 `packages/core/src/recording/` touches neither the file system nor child processes. A new
-directory inherits none of those rules: add its own to `.oxlintrc.json`. Nothing checks
+directory inherits none of those rules: add its own to `.oxlintrc.json`. The Stryker plugin
+loads into the project's Stryker as one bundle, `@skore/core` and `@stryker-mutator/api`
+inside it, and imports the project's `@stryker-mutator/vitest-runner` from the project at run
+time; oxlint keeps every other package out of it. Nothing checks
 `packages/rspec/src/rspec-units.rb`, which runs in the project's Ruby: it requires nothing,
 and uses only what RSpec has already loaded.
 

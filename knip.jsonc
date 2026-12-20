@@ -7,7 +7,9 @@
       "ignore": ["test/fixtures/**"],
       // The fixture projects' esbuild, which `--related` loads from the project as vitest
       // is: the flow tests link this checkout's node_modules into each fixture.
-      "ignoreDependencies": ["esbuild"],
+      // The Stryker flows' Stryker and vitest runner, which each fixture runs from this
+      // checkout's node_modules by path and by its config's `plugins`.
+      "ignoreDependencies": ["esbuild", "@stryker-mutator/core", "@stryker-mutator/vitest-runner"],
     },
     "packages/core": {
       "entry": ["src/hook/recording-hook.ts", "src/**/*.test.ts"],
@@ -18,6 +20,10 @@
       "project": ["src/**/*.ts"],
     },
     "packages/rspec": {
+      "entry": ["src/plugin.ts", "src/**/*.test.ts"],
+      "project": ["src/**/*.ts"],
+    },
+    "packages/stryker": {
       "entry": ["src/plugin.ts", "src/**/*.test.ts"],
       "project": ["src/**/*.ts"],
     },

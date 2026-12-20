@@ -2,18 +2,23 @@
 // from that directory alone, so neither the source nor the workspace's own dependencies
 // reach it.
 //
-// Four bundles, one per file a run starts or loads into another process, each with every
+// Five bundles, one per file a run starts or loads into another process, each with every
 // module of ours and `yaml` inside it:
 //
 // - `skore.mjs`, the CLI;
 // - `recording-hook.mjs`, which `NODE_OPTIONS=--import` loads into the project's processes;
 // - `vitest-stage.mjs`, the process that runs the project's vitest through its Node API;
-// - `setup.mjs`, the setup file vitest loads into each worker.
+// - `setup.mjs`, the setup file vitest loads into each worker;
+// - `stryker.mjs`, the Stryker plugins, which the project's Stryker loads by that path.
+//   `@stryker-mutator/api` is inside it, since the plugin is loaded from wherever the
+//   package is installed, where Stryker's own packages may not be found; it holds only
+//   names and constants, which Stryker compares by value.
 //
 // And one file copied as it is: `rspec-units.rb`, which the rspec plugin has the project's
 // RSpec require. The plugin finds it beside the bundle, by the same name as in its source.
 //
-// vitest and esbuild stay out: both are the project's own, found from its root at run time.
+// vitest, esbuild and `@stryker-mutator/vitest-runner` stay out: each is the project's own,
+// found from its root at run time.
 
 import { chmodSync, copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
@@ -29,6 +34,7 @@ const ENTRIES = {
   "recording-hook": join(ROOT, "packages", "core", "src", "hook", "recording-hook.ts"),
   "vitest-stage": join(ROOT, "packages", "vitest", "src", "vitest-stage.ts"),
   setup: join(ROOT, "packages", "vitest", "src", "setup.ts"),
+  stryker: join(ROOT, "packages", "stryker", "src", "plugin.ts"),
 }
 
 const source: unknown = JSON.parse(readFileSync(join(HERE, "package.json"), "utf8"))
@@ -43,7 +49,7 @@ const MANIFEST = {
   license: "MIT",
   repository: { type: "git", url: "git+https://github.com/tiniest-fox/skore.git" },
   homepage: "https://skore.tiniestfox.com",
-  keywords: ["vitest", "rspec", "test", "cache", "skip", "ci"],
+  keywords: ["vitest", "rspec", "stryker", "test", "cache", "skip", "ci"],
   type: "module",
   bin: { skore: "skore.mjs" },
   files: ["*.mjs", "*.rb"],
