@@ -314,13 +314,17 @@ Such as "the installed packages are what the lockfile says". A print names each 
 
 A tool given `--seal` may run in a directory the test made, and the test is still printed.
 
+### A reused Stryker kill does not see what only the mutant loads.
+
+The Stryker plugin checks every module and file each covering test loaded without the mutant. A module or file that only the mutated code loads or reads is in no print, so a change to it alone does not rerun the mutant.
+
 Options: --seal <tool>
 
 ## 8. Reuse Stryker's kills
 
 Run Stryker again without running the mutants your tests already killed.
 
-The Stryker plugin wraps Stryker's vitest runner. It reuses a killed mutant's result while two things hold: the function that contains the mutant is unchanged, and every test file that Stryker's per-test coverage says reaches the mutant still has a print that it had at the kill. Survivors, timeouts, uncovered mutants, static mutants and new mutants always run.
+The Stryker plugin wraps Stryker's vitest runner. It reuses a killed mutant's result only under a strict hold: the test files that Stryker's per-test coverage says reach the mutant are exactly the ones that reached it at the kill, and every module and file each of them loaded is byte for byte what it was at the kill. So any edit to a mutated file, a comment included, reruns every mutant in it. Survivors, timeouts, uncovered mutants, static mutants and new mutants always run.
 
 It reads the prints that the project's own skore vitest run keeps. Run that first, from the directory Stryker runs in, under the label that the Stryker config names:
 

@@ -9,8 +9,9 @@
 //
 // A mutant runs as Stryker would run it wherever the plugin cannot vouch for a kill: no
 // label, a `coverageAnalysis` other than `perTest`, a mutant with no covering tests named
-// (a static one, or a run whose dry run gave no coverage), a covering test file without a
-// print that held at the kill and holds now, or a mutant whose function changed.
+// (a static one, or a run whose dry run gave no coverage), covering test files other than
+// the ones at the kill, one without a print whose every input is byte for byte what it was
+// at the kill (see `kills.ts`), or a mutated file changed since the run started.
 //
 // Stryker runs this module in its own process and in each worker. It imports the project's
 // `@stryker-mutator/vitest-runner` from the project at run time, as Stryker does.
@@ -48,8 +49,9 @@ import {
   reusable,
   skoreOptionsOf,
   unitsOf,
+  type Vouching,
 } from "./kills.ts"
-import { identityOf } from "./mutant.ts"
+import { changedSince, identityOf } from "./mutant.ts"
 
 /** Where a run's records are: the store, the key of its prints, and the project's root. */
 interface Place {
@@ -117,24 +119,81 @@ type Decision =
   | { readonly keep: (result: MutantRunResult) => Promise<void> }
   | undefined
 
+/**
+ * When this Stryker run started, in milliseconds since the epoch: set as Stryker's own
+ * process loads its plugins, before it reads a file, and inherited by every worker it forks.
+ */
+const STARTED_VARIABLE = "SKORE_STRYKER_STARTED"
+process.env[STARTED_VARIABLE] ??= String(Date.now())
+const STARTED = Number(process.env[STARTED_VARIABLE])
+
+/** What one worker reads of the store once: prints and their inputs do not change while Stryker runs. */
+interface Reading {
+  /** The prints that hold now, by test file. */
+  readonly holding: () => Promise<ReadonlyMap<string, readonly string[]>>
+  /** A print's snapshot now, or `undefined` where it is gone or an input changed since the run started. */
+  readonly snapshot: (name: string) => Promise<string | undefined>
+}
+
+const readingOf = (place: Place): Reading => {
+  let held: Promise<ReadonlyMap<string, readonly string[]>> | undefined
+  const snapshots = new Map<string, Promise<string | undefined>>()
+  return {
+    holding: () => {
+      held ??= place.store.holding(place.key, place.root)
+      return held
+    },
+    snapshot: (name) => {
+      const known = snapshots.get(name)
+      if (known !== undefined) return known
+      const made = place.store
+        .snapshot(place.key, name, place.root)
+        .then((s) => (s === undefined || changedSince(s.paths, STARTED) ? undefined : s.sha))
+      snapshots.set(name, made)
+      return made
+    },
+  }
+}
+
+/** The prints of each of `units` that hold now, each with its snapshot. */
+const vouchingFor = async (
+  units: readonly string[],
+  reading: Reading,
+): Promise<ReadonlyMap<string, Vouching>> => {
+  const held = await reading.holding()
+  const each = await Promise.all(
+    units.map(async (unit): Promise<[string, Vouching]> => {
+      const names = held.get(unit) ?? []
+      const shas = await Promise.all(names.map(reading.snapshot))
+      const vouched = names.flatMap((name, at): [string, string][] => {
+        const sha = shas[at]
+        return sha === undefined ? [] : [[name, sha]]
+      })
+      return [unit, new Map(vouched)]
+    }),
+  )
+  return new Map(each)
+}
+
 const decide = async (
   place: Place,
   options: MutantRunOptions,
-  holding: () => Promise<ReadonlyMap<string, readonly string[]>>,
+  reading: Reading,
 ): Promise<Decision> => {
   const filter = options.testFilter
   if (filter === undefined || filter.length === 0 || options.mutantActivation === "static")
     return undefined
   const mutant = options.activeMutant
+  // Stryker's locations are into the file as the run started.
+  if (changedSince([mutant.fileName], STARTED)) return undefined
   const identity = identityOf(
     { ...mutant, file: relative(place.root, mutant.fileName) },
     readFileSync(mutant.fileName, "utf8"),
   )
-  if (identity === undefined) return undefined
   const units = unitsOf(filter)
-  const held = await holding()
+  const vouching = await vouchingFor(units, reading)
   const record = decodeKill(await place.store.kill(place.key, identity))
-  if (record !== undefined && reusable(record, units, held))
+  if (record !== undefined && reusable(record, units, vouching))
     return {
       reused: {
         status: MutantRunStatus.Killed,
@@ -146,7 +205,8 @@ const decide = async (
   return {
     keep: async (result) => {
       if (result.status !== MutantRunStatus.Killed) return
-      const kept = recordOf(result, units, held)
+      if (changedSince([mutant.fileName], STARTED)) return
+      const kept = recordOf(result, units, vouching)
       if (kept !== undefined) await place.store.keepKill(place.key, identity, JSON.stringify(kept))
     },
   }
@@ -158,13 +218,8 @@ const createRunner = (injector: Injector<PluginContext>): TestRunner => {
   const ready = vitestRunner(injector)
   // `init` awaits it: until then, a failure to load is not yet anyone's to report.
   ready.catch(() => undefined)
-  // Per worker, found from its first mutant: prints do not change while Stryker runs.
-  let place: Place | undefined
-  let held: Promise<ReadonlyMap<string, readonly string[]>> | undefined
-  const holding = (at: Place): Promise<ReadonlyMap<string, readonly string[]>> => {
-    held ??= at.store.holding(at.key, at.root)
-    return held
-  }
+  // Per worker, found from its first mutant.
+  let found: { readonly place: Place; readonly reading: Reading } | undefined
   return {
     capabilities: async () => (await ready).capabilities(),
     init: async () => {
@@ -174,10 +229,13 @@ const createRunner = (injector: Injector<PluginContext>): TestRunner => {
     mutantRun: async (run) => {
       const inner = await ready
       if (refused !== undefined) return inner.mutantRun(run)
-      const root = place?.root ?? rootOf(run)
-      place ??= root === undefined ? undefined : placeOf(options, root)
-      const at = place
-      const decision = at === undefined ? undefined : await decide(at, run, () => holding(at))
+      if (found === undefined) {
+        const root = rootOf(run)
+        const place = root === undefined ? undefined : placeOf(options, root)
+        found = place === undefined ? undefined : { place, reading: readingOf(place) }
+      }
+      const decision =
+        found === undefined ? undefined : await decide(found.place, run, found.reading)
       if (decision !== undefined && "reused" in decision) return decision.reused
       const result = await inner.mutantRun(run)
       await decision?.keep(result)

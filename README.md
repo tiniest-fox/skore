@@ -156,14 +156,21 @@ npx stryker run
 }
 ```
 
-A kill is reused while both of these hold:
+A kill is reused only under a strict hold:
 
-- The text of the smallest function that contains the mutant is unchanged, or the whole file's
-  for top-level code. Where the mutant sits in that text, its mutator and its replacement are
-  part of what is matched.
-- Every test file that Stryker's per-test coverage says reaches the mutant has a print holding
-  now that it also had at the kill. A helper the test runs that changed breaks that print, so
-  every mutant the test reaches runs again.
+- The test files that Stryker's per-test coverage says reach the mutant are exactly the ones
+  that reached it at the kill. A test file that asserts nothing cannot carry forward a kill
+  another file made.
+- Each of them has a print holding now that it also had at the kill, and every input of that
+  print — every module the test loaded and every file it read — is byte for byte what it was
+  at the kill. A print's allowances for edits inside uncalled functions and for barrels gaining
+  names do not apply here: a mutant can send a test into code the unmutated run never called.
+- The mutated file is unchanged since the kill, and since Stryker read it as the run started.
+  So any edit to a file, a comment included, reruns every mutant in it, and every mutant a test
+  that loads it reaches.
+
+One gap remains: a module or file that only the mutated code loads or reads, and the unmutated
+run never did, is in no print, so a change to it alone does not rerun the mutant.
 
 Everything else runs: survivors, timeouts, mutants no test reaches, new mutants, and static
 mutants, which Stryker gives no per-test coverage. So does every mutant of a run without
@@ -176,7 +183,7 @@ Stryker's own `--incremental` settles results before the plugin sees them, so th
 cannot vouch for those.
 
 The `skore` reporter prints one line at the end of the run:
-`skore: 4 kills reused, 2 mutants ran`. Where no kill was reused, it adds why, when it knows:
+`skore: 6 kills reused, 2 mutants ran`. Where no kill was reused, it adds why, when it knows:
 no `skore.label`, no per-test coverage, or no print under the label holding.
 
 ## Packages

@@ -799,6 +799,12 @@
             A tool given <a class="optlink" href="#opt-seal"><code>--seal</code></a> may run in a
             directory the test made, and the test is still printed.
           </p>
+          <h3>A reused Stryker kill does not see what only the mutant loads.</h3>
+          <p>
+            The Stryker plugin checks every module and file each covering test loaded without the
+            mutant. A module or file that only the mutated code loads or reads is in no print, so a
+            change to it alone does not rerun the mutant.
+          </p>
           <table class="opts" aria-label="Options used here">
             <tbody>
               <tr>
@@ -817,10 +823,11 @@
           </p>
           <p>
             The Stryker plugin wraps Stryker's vitest runner. It reuses a killed mutant's result
-            while two things hold: the function that contains the mutant is unchanged, and every
-            test file that Stryker's per-test coverage says reaches the mutant still has a print
-            that it had at the kill. Survivors, timeouts, uncovered mutants, static mutants and new
-            mutants always run.
+            only under a strict hold: the test files that Stryker's per-test coverage says reach the
+            mutant are exactly the ones that reached it at the kill, and every module and file each
+            of them loaded is byte for byte what it was at the kill. So any edit to a mutated file,
+            a comment included, reruns every mutant in it. Survivors, timeouts, uncovered mutants,
+            static mutants and new mutants always run.
           </p>
           <p>
             It reads the prints that the project's own skore vitest run keeps. Run that first, from

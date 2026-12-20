@@ -83,6 +83,17 @@ export interface Store {
    * by its unit. A name stays a print's while it is kept, since it is made of its inputs.
    */
   readonly holding: (key: string, cwd: string) => Promise<ReadonlyMap<string, readonly string[]>>
+  /**
+   * The state now of every input of the print `name` under a print key, in the checkout at
+   * `cwd`: a sha of each input's fact as it stands, with no allowance for an uncalled
+   * function or a barrel's new names, so it changes with any byte of any input. With it,
+   * the path of each input. `undefined` where the print is gone or does not decode.
+   */
+  readonly snapshot: (
+    key: string,
+    name: string,
+    cwd: string,
+  ) => Promise<{ readonly sha: string; readonly paths: readonly string[] } | undefined>
   /** The kill record kept under a print key for `mutant`, an identity of the caller's. */
   readonly kill: (key: string, mutant: string) => Promise<string | undefined>
   /** Keep `record` as `mutant`'s kill record under a print key, in place of any before it. */
@@ -692,6 +703,17 @@ export const openStore = (dir: string, machine: Machine = THIS_MACHINE): Store =
     unitsFile: ownFile,
     printed: async (key, cwd) => [...(await holdingIn(key, cwd)).keys()],
     holding: holdingIn,
+    snapshot: async (key, name, cwd) => {
+      const print = parsed(await textOrEmpty(join(places.prints, key, basename(name))), decodePrint)
+      if (print === undefined) return undefined
+      const reading = readingHere()
+      const paths = print.inputs.map((input) => pathIn(cwd, input.path))
+      const facts = print.inputs.map((input, at) => {
+        const facet = input._tag === "Exact" ? input.facet : "content"
+        return [input.path, facet, reading.fact(paths[at] ?? "", facet) ?? "unread"]
+      })
+      return { sha: sha(JSON.stringify([facts, print.assumes ?? []])), paths }
+    },
     kill: async (key, mutant) =>
       (await textOrEmpty(join(kills, key, `${sha(mutant)}.json`))) || undefined,
     keepKill: async (key, mutant, record) => {

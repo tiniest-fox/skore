@@ -164,34 +164,6 @@ export const closing = (text: string, at: number): number | undefined => {
   return cursor.i
 }
 
-/** A bracket in code and the one that closes it: the offset of each. */
-export interface Pair {
-  readonly open: number
-  readonly close: number
-}
-
-/**
- * Every bracket in `text`'s code that closes, with where it closes, in the order they
- * close; a template literal and its `${` count too. `undefined` where the text closes a
- * bracket it never opened.
- */
-export const pairs = (text: string): readonly Pair[] | undefined => {
-  const cursor: Cursor = { open: "", mode: "code", i: 0, inClass: false }
-  const opened: number[] = []
-  const found: Pair[] = []
-  while (cursor.i < text.length) {
-    const before = { depth: cursor.open.length, i: cursor.i }
-    if (cursor.mode === "code" && cursor.open.endsWith("`")) templateStep(text, cursor)
-    else if (cursor.mode === "code") {
-      if (!codeStep(text, cursor)) return undefined
-    } else quotedStep(text, cursor)
-    if (cursor.open.length > before.depth) opened.push(before.i)
-    else if (cursor.open.length < before.depth)
-      found.push({ open: opened.pop() ?? 0, close: before.i })
-  }
-  return found
-}
-
 /** What may follow an expression and never continue it. */
 const AFTER_EXPRESSION = new Set([",", ";", ")", "]", "}", ":"])
 

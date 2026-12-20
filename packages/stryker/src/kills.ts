@@ -1,9 +1,18 @@
 // When a kill is reused, and what is kept to decide it.
 //
-// A kill record names, for each test file that covered the mutant when a test killed it,
-// the prints of that file that held then. A kill is reused while every test file that
-// covers the mutant now has one of those prints holding now: what the tests depend on is
-// what it was at the kill, so they kill it again.
+// A kill record names the test files that covered the mutant when a test killed it and,
+// for each, the prints of that file that held then, each with a snapshot: a sha of every
+// input of the print as it stood at the kill, byte for byte. A kill is reused only under a
+// strict hold:
+//
+// - the test files covering the mutant now are exactly the ones the record names, so a
+//   test file that asserts nothing cannot carry forward a kill another file made; and
+// - each has one of its recorded prints holding now with the snapshot it had at the kill.
+//
+// A print alone would not do: it holds across edits to functions the unmutated run never
+// called, and a mutant can send a test into just those. The snapshot allows no such edit.
+// What it cannot see is a module or file that only the mutated code loads: the unmutated
+// run never loaded it, so no print names it.
 
 /** The `skore` options of a Stryker config. */
 export interface SkoreOptions {
@@ -44,17 +53,29 @@ export const refusalOf = (options: Configured): string | undefined => {
   return undefined
 }
 
+/** The prints of one test file that vouch for a kill: a snapshot sha, by print name. */
+export type Vouching = ReadonlyMap<string, string>
+
 /** What is kept of a kill. */
 export interface KillRecord {
   readonly killedBy: readonly string[]
   readonly failureMessage: string
-  /** The names of the prints that held then, by covering test file. */
-  readonly prints: Readonly<Record<string, readonly string[]>>
+  /** The snapshot of each print that held then, by print name, by covering test file. */
+  readonly prints: Readonly<Record<string, Readonly<Record<string, string>>>>
 }
 
 const strings = (value: unknown): value is readonly string[] =>
   Array.isArray(value) && value.every((v) => typeof v === "string")
 
+const shasOf = (value: unknown): Readonly<Record<string, string>> | undefined => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined
+  const entries = Object.entries(value)
+  return entries.every(([, sha]) => typeof sha === "string")
+    ? Object.fromEntries(entries.map(([name, sha]) => [name, String(sha)]))
+    : undefined
+}
+
+/** A kill record from its text, or `undefined` where any part of it is not one. */
 export const decodeKill = (text: string | undefined): KillRecord | undefined => {
   if (text === undefined) return undefined
   try {
@@ -65,9 +86,11 @@ export const decodeKill = (text: string | undefined): KillRecord | undefined => 
     const prints: unknown = Reflect.get(value, "prints")
     if (!strings(killedBy) || typeof failureMessage !== "string") return undefined
     if (typeof prints !== "object" || prints === null) return undefined
-    const named = Object.entries(prints).filter((entry): entry is [string, readonly string[]] =>
-      strings(entry[1]),
+    const units = Object.entries(prints).map(([unit, of]): [string, unknown] => [unit, shasOf(of)])
+    const named = units.filter(
+      (entry): entry is [string, Readonly<Record<string, string>>] => entry[1] !== undefined,
     )
+    if (named.length !== units.length) return undefined
     return { killedBy, failureMessage, prints: Object.fromEntries(named) }
   } catch {
     return undefined
@@ -82,33 +105,38 @@ export const unitsOf = (testFilter: readonly string[]): readonly string[] => [
   ...new Set(testFilter.map(unitOfTest)),
 ]
 
-/** Whether `record` may stand for a kill now: each of `units` has a print it names holding. */
+/**
+ * Whether `record` may stand for a kill now: `units`, the test files covering the mutant
+ * now, are the ones it names, and each vouches now with a print and snapshot it names.
+ */
 export const reusable = (
   record: KillRecord,
   units: readonly string[],
-  holding: ReadonlyMap<string, readonly string[]>,
-): boolean =>
-  units.length > 0 &&
-  units.every((unit) => {
-    const now = holding.get(unit) ?? []
-    return (record.prints[unit] ?? []).some((name) => now.includes(name))
+  vouching: ReadonlyMap<string, Vouching>,
+): boolean => {
+  const named = Object.keys(record.prints)
+  if (units.length === 0 || named.length !== units.length) return false
+  return units.every((unit) => {
+    const now = vouching.get(unit)
+    return Object.entries(record.prints[unit] ?? {}).some(([name, sha]) => now?.get(name) === sha)
   })
+}
 
 /**
- * The record of a kill by `killedBy`, or `undefined` where a covering test file has no
- * print holding, and so nothing to tie the kill to.
+ * The record of a kill, or `undefined` where a covering test file has no print vouching
+ * for it, and so nothing to tie the kill to.
  */
 export const recordOf = (
   kill: { readonly killedBy: readonly string[]; readonly failureMessage: string },
   units: readonly string[],
-  holding: ReadonlyMap<string, readonly string[]>,
+  vouching: ReadonlyMap<string, Vouching>,
 ): KillRecord | undefined => {
-  const prints = units.map((unit): [string, readonly string[]] => [unit, holding.get(unit) ?? []])
-  if (units.length === 0 || prints.some(([, names]) => names.length === 0)) return undefined
+  const prints = units.map((unit): [string, Vouching] => [unit, vouching.get(unit) ?? new Map()])
+  if (units.length === 0 || prints.some(([, of]) => of.size === 0)) return undefined
   return {
     killedBy: kill.killedBy,
     failureMessage: kill.failureMessage,
-    prints: Object.fromEntries(prints),
+    prints: Object.fromEntries(prints.map(([unit, of]) => [unit, Object.fromEntries(of)])),
   }
 }
 

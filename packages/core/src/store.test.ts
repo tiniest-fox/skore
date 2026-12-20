@@ -257,6 +257,23 @@ describe("the store's prints", () => {
     expect(await storeIn(dir).holding(KEY, dir)).toEqual(new Map())
   })
 
+  it("snapshots a print's inputs byte for byte, where the print itself allows an uncalled edit", async () => {
+    const dir = project()
+    await printOn(dir, "a.test.ts", 1, true)
+    const file = printsOf(dir, "a.test.ts").get(1) ?? ""
+    const name = file.slice(file.lastIndexOf("/") + 1)
+    const before = await storeIn(dir).snapshot(KEY, name, dir)
+    expect(before?.paths).toEqual([join(dir, "lib.js")])
+    expect((await storeIn(dir).snapshot(KEY, name, dir))?.sha).toBe(before?.sha)
+    // Inside `unused`, which the recording says ran uncalled: the print holds, the snapshot moves.
+    writeFileSync(join(dir, "lib.js"), lib(1).replace("x * 1", "x * 1 "))
+    expect(await storeIn(dir).holding(KEY, dir)).toEqual(new Map([["a.test.ts", [name]]]))
+    expect((await storeIn(dir).snapshot(KEY, name, dir))?.sha).not.toBe(before?.sha)
+    writeFileSync(join(dir, "lib.js"), lib(1))
+    expect((await storeIn(dir).snapshot(KEY, name, dir))?.sha).toBe(before?.sha)
+    expect(await storeIn(dir).snapshot(KEY, "gone.json", dir)).toBeUndefined()
+  })
+
   it("keeps one kill record per mutant under a print key, the last one kept", async () => {
     const dir = project()
     expect(await storeIn(dir).kill(KEY, "mutant")).toBeUndefined()
