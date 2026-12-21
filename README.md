@@ -222,11 +222,11 @@ A test file that runs without the reused ones before it can fail for want of wha
 behind. Where a partial dry run errs or has a failing test, the plugin discards it and runs
 the whole dry run; both count toward Stryker's `dryRunTimeoutMinutes`.
 
-One gap is left there: test files can also affect each other through state no coverage
-shows, such as a callback or a global one of them sets. A test file that runs without a
-reused one before it, or is reused after one that changed, can then be given less coverage
-than a whole dry run gives it, and a mutant be reported as survived or uncovered that a
-whole dry run would have led Stryker to kill.
+One gap is left there: test files can also affect each other through state the plugin does
+not see, such as a callback, a global or a module's variable one of them sets. A test file
+that runs without a reused one before it, or is reused after one that changed, can then be
+given less coverage than a whole dry run gives it, and a mutant be reported as survived or
+uncovered that a whole dry run would have led Stryker to kill.
 
 Stryker gives each mutant a time limit that includes the dry run's overhead: its wall time
 less every test's own time. A reused test file's time counts without the file running, which

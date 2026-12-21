@@ -22,8 +22,8 @@
 // name, with that file's prints, and stands only while each of those has one holding with the
 // same snapshot. What a file reached is read from Stryker's coverage, since under
 // `isolate: false` its print also names what files before it loaded. State shared any other
-// way, such as a global a test file sets, is not seen. A record kept with isolation on never
-// answers with it off, nor the reverse.
+// way, such as a global or a module's variable a test file sets, is not seen. A record kept
+// with isolation on never answers with it off, nor the reverse.
 //
 // Static coverage cannot be told apart by test file, so each record keeps the whole static
 // coverage of the run that kept it, and a result takes the union of the entries whose file

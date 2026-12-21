@@ -324,7 +324,7 @@ Only the test files that killed a mutant vouch for its kill. Where vitest runs s
 
 ### Under isolate: false, a reused part of the dry run does not see every shared state.
 
-Test files can also affect each other through state no coverage shows, such as a callback or a global one of them sets. A test file that runs without a reused one before it, or is reused after one that changed, can then be given less coverage than a whole dry run gives it, and a mutant be reported as survived or uncovered that a whole dry run would have led Stryker to kill.
+Test files can also affect each other through state the plugin does not see, such as a callback, a global or a module's variable one of them sets. A test file that runs without a reused one before it, or is reused after one that changed, can then be given less coverage than a whole dry run gives it, and a mutant be reported as survived or uncovered that a whole dry run would have led Stryker to kill.
 
 Options: --seal <tool>
 
