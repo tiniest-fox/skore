@@ -142,8 +142,10 @@ The records travel as git refs, each a commit pushed without force:
 | `refs/skore/trees/<tree>`                 | the unit proofs and passes of one tree                                                 |
 
 A machine where `CI` is set fetches only `skeptical` prints, so a print made on a laptop,
-perhaps by a skore under development, never decides what CI skips. The mark guards against
-accidents only: anyone who can push to the remote can write either ref.
+perhaps by a skore under development, never decides what CI skips. Unit proofs and passes
+carry no mark: a machine where `CI` is set skips on the tree ref that a laptop on the same
+platform published for the same tree. The mark guards against accidents only: anyone who can
+push to the remote can write either ref.
 
 A print ref keeps the 10 prints of each test file most recently published; a print counts as
 published again whenever a publishing run makes it or skips on it. Tree refs are never

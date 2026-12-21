@@ -538,8 +538,10 @@
             </li>
             <li>
               A machine where CI is set fetches only skeptical prints, and skips only on prints that
-              a machine with CI set made. The mark guards against accidents only: anyone who can
-              push to the remote can write either ref.
+              a machine with CI set made. Unit proofs and passes carry no mark: a machine where CI
+              is set skips on the tree ref that a laptop on the same platform published for the same
+              tree. The mark guards against accidents only: anyone who can push to the remote can
+              write either ref.
             </li>
             <li>
               A print ref keeps the 10 prints of each test file most recently published. Where
