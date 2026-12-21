@@ -287,6 +287,19 @@ describe("the store's prints", () => {
     }).toEqual({ kept: "second", other: undefined, elsewhere: undefined, files: 1 })
   })
 
+  it("keeps one dry-run record per test file under a print key, apart from kill records", async () => {
+    const dir = project()
+    expect(await storeIn(dir).dryRun(KEY, "a.test.ts")).toBeUndefined()
+    await storeIn(dir).keepDryRun(KEY, "a.test.ts", "first")
+    await storeIn(dir).keepDryRun(KEY, "a.test.ts", "second")
+    expect({
+      kept: await storeIn(dir).dryRun(KEY, "a.test.ts"),
+      other: await storeIn(dir).dryRun(KEY, "b.test.ts"),
+      kill: await storeIn(dir).kill(KEY, "a.test.ts"),
+      files: readdirSync(join(dir, "store", "dry-runs", KEY)).length,
+    }).toEqual({ kept: "second", other: undefined, kill: undefined, files: 1 })
+  })
+
   it("drops the least recently used print past ten, and a print skipped on counts as used", async () => {
     const dir = project()
     await printEach(dir, "a.test.ts", upTo(10))

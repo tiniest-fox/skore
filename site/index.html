@@ -841,6 +841,24 @@
             mutants and new mutants always run.
           </p>
           <p>
+            Before it tests any mutant, Stryker runs every test once with no mutant active, its dry
+            run, to learn each test's time and the mutants it reaches. The plugin runs in it only
+            the test files whose kept part does not stand, and answers for the rest from the store.
+            A test file's part stands while one of its prints holds with every input byte for byte
+            as it was when the part was kept, and each mutated file that print names, or that the
+            file's tests reach, is instrumented as it was. An edit to one file renumbers Stryker's
+            mutants in every file after it, so a kept part names each mutant by its file and its
+            place in it. A test file added since the last skore run has no print, so it runs.
+          </p>
+          <p>
+            Stryker gives each mutant a time limit that includes the dry run's overhead: its wall
+            time less every test's own time. A reused test file's time counts without the file
+            running, which would shrink that overhead toward none, and every limit with it. So where
+            it reuses any test file, the plugin estimates a whole dry run's overhead from what each
+            kept part measured, and adds it to every test's time. A limit then errs long, which
+            costs only waiting on a mutant that hangs.
+          </p>
+          <p>
             It reads the prints that the project's own skore vitest run keeps. Run that first, under
             the label that the Stryker config names:
           </p>
@@ -853,7 +871,8 @@
           ><span class="ln">{</span><span class="ln">  "plugins": ["@stryker-mutator/vitest-runner", "@tiniestfox/skore/stryker.mjs"],</span><span class="ln">  "testRunner": "skore",</span><span class="ln">  "coverageAnalysis": "perTest",</span><span class="ln">  "reporters": ["clear-text", "skore"],</span><span class="ln">  "skore": { "label": "unit" }</span><span class="ln">}</span></pre>
           <ul>
             <li>
-              skore.label is the label of the skore vitest run. Without it, every mutant runs.
+              skore.label is the label of the skore vitest run. Without it, every mutant and the
+              whole dry run run.
             </li>
             <li>
               skore.seal lists the tools that run's
@@ -871,17 +890,27 @@
               skore.explain, set to true, has the skore reporter say why each mutant that ran was
               not reused.
             </li>
-            <li>A coverageAnalysis other than perTest runs every mutant.</li>
+            <li>A coverageAnalysis other than perTest runs every mutant and the whole dry run.</li>
             <li>
-              Kills and timeouts are kept in the store, beside the prints, so every worktree shares
-              them. Stryker's main process times a mutant out by ending its worker, so the skore
-              reporter keeps each timeout: list it to have timeouts reused.
+              Kills, timeouts and each test file's part of the dry run are kept in the store, beside
+              the prints, so every worktree shares them. Stryker's main process times a mutant out
+              by ending its worker, so the skore reporter keeps each timeout: list it to have
+              timeouts reused.
             </li>
             <li>
               Under vitest's isolate: false, per-test coverage shifts with the order the test files
               run in, since a file can reach a mutant only because a file before it in the same
               worker loaded the module. Adding a test file can reorder the files after it. A kill
-              survives that while its killers still reach the mutant; a timeout runs again.
+              survives that while its killers still reach the mutant; a timeout runs again. The dry
+              run runs whole, and nothing of it is kept; so does the dry run of a project whose
+              Vitest instance or instrumented files the plugin cannot read, or whose mutated files
+              are not in the directory the plugin takes as Stryker's.
+            </li>
+            <li>
+              Stryker's static coverage, the mutants a module reaches as it loads, is not split by
+              test file: each kept part holds the static coverage of its whole run, and the plugin
+              takes the union. A stale entry has Stryker run a mutant as static, against every test,
+              where it would otherwise have been left as uncovered.
             </li>
             <li>
               Stryker's own --incremental settles results before the plugin sees them, so the plugin
@@ -890,11 +919,12 @@
           </ul>
           <p>
             The skore reporter prints one line at the end of the run, names timeouts where it reused
-            any, and says why where nothing could be reused:
+            any, says how many test files' part of the dry run it reused, and says why where no kill
+            could be reused:
           </p>
           <pre
             class="term"
-          ><span class="ln">skore: &lt;N&gt; kills reused, &lt;M&gt; mutants ran</span><span class="ln">skore: &lt;N&gt; kills and &lt;T&gt; timeouts reused, &lt;M&gt; mutants ran</span><span class="ln">skore: 0 kills reused, &lt;M&gt; mutants ran — no kill reused: the Stryker config names no skore.label</span></pre>
+          ><span class="ln">skore: &lt;N&gt; kills reused, &lt;M&gt; mutants ran, dry run reused for &lt;R&gt; of &lt;F&gt; test files</span><span class="ln">skore: &lt;N&gt; kills and &lt;T&gt; timeouts reused, &lt;M&gt; mutants ran, dry run reused for &lt;R&gt; of &lt;F&gt; test files</span><span class="ln">skore: 0 kills reused, &lt;M&gt; mutants ran, dry run reused for 0 of &lt;F&gt; test files — no kill reused: the Stryker config names no skore.label</span></pre>
           <p>
             With skore.explain, it then names each mutant that ran and why its result was not
             reused, from the store as it stood before the first mutant ran:
