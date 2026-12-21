@@ -16,6 +16,7 @@
 //
 // And one file copied as it is: `rspec-units.rb`, which the rspec plugin has the project's
 // RSpec require. The plugin finds it beside the bundle, by the same name as in its source.
+// `README.md`, `CHANGELOG.md` and `LICENSE` are copied from the repository's root.
 //
 // vitest, esbuild and `@stryker-mutator/vitest-runner` stay out: each is the project's own,
 // found from its root at run time.
@@ -52,7 +53,8 @@ const MANIFEST = {
   keywords: ["vitest", "rspec", "stryker", "test", "cache", "skip", "ci"],
   type: "module",
   bin: { skore: "skore.mjs" },
-  files: ["*.mjs", "*.rb"],
+  // npm adds README.md and LICENSE by itself, but not the changelog.
+  files: ["*.mjs", "*.rb", "CHANGELOG.md"],
   engines: field("engines"),
   // The vitest plugin runs the project's own vitest; a project without one still runs
   // its other stages.
@@ -85,4 +87,5 @@ chmodSync(cli, 0o755)
 writeFileSync(join(OUT, "package.json"), `${JSON.stringify(MANIFEST, undefined, 2)}\n`)
 copyFileSync(join(ROOT, "packages", "rspec", "src", "rspec-units.rb"), join(OUT, "rspec-units.rb"))
 copyFileSync(join(ROOT, "README.md"), join(OUT, "README.md"))
+copyFileSync(join(ROOT, "CHANGELOG.md"), join(OUT, "CHANGELOG.md"))
 copyFileSync(join(ROOT, "LICENSE"), join(OUT, "LICENSE"))

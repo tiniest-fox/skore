@@ -94,7 +94,10 @@ export interface Store {
     name: string,
     cwd: string,
   ) => Promise<{ readonly sha: string; readonly paths: readonly string[] } | undefined>
-  /** The kill record kept under a print key for `mutant`, an identity of the caller's. */
+  /**
+   * The kill record kept under a print key for `mutant`, an identity of the caller's. Read
+   * as it is called, so a caller sees the record as it stood then, whenever it awaits it.
+   */
   readonly kill: (key: string, mutant: string) => Promise<string | undefined>
   /** Keep `record` as `mutant`'s kill record under a print key, in place of any before it. */
   readonly keepKill: (key: string, mutant: string, record: string) => Promise<void>
@@ -656,6 +659,15 @@ const adoptInto = async (prints: string, from: string, key: string): Promise<rea
   return units
 }
 
+/** The text of the file at `path`, read now, or `undefined` where there is none or it is empty. */
+const textNow = (path: string): string | undefined => {
+  try {
+    return readFileSync(path, "utf8") || undefined
+  } catch {
+    return undefined
+  }
+}
+
 /** The store kept under `dir`, made on first write. */
 export const openStore = (dir: string, machine: Machine = THIS_MACHINE): Store => {
   const passes = join(dir, "passes")
@@ -714,8 +726,7 @@ export const openStore = (dir: string, machine: Machine = THIS_MACHINE): Store =
       })
       return { sha: sha(JSON.stringify([facts, print.assumes ?? []])), paths }
     },
-    kill: async (key, mutant) =>
-      (await textOrEmpty(join(kills, key, `${sha(mutant)}.json`))) || undefined,
+    kill: (key, mutant) => Promise.resolve(textNow(join(kills, key, `${sha(mutant)}.json`))),
     keepKill: async (key, mutant, record) => {
       await mkdir(join(kills, key), { recursive: true })
       // Written aside and renamed, so a worker reading it never sees half a record.

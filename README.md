@@ -137,12 +137,12 @@ skip nothing on a Linux runner.
 
 ## Stryker
 
-The Stryker plugin reuses a killed mutant's result while nothing the kill depends on has
-changed, so a mutation run on changed files runs only what it has to. It wraps Stryker's
-vitest runner, and reads the prints that the project's own skore vitest run keeps:
+The Stryker plugin reuses a killed or timed-out mutant's result while nothing that result
+depends on has changed, so a mutation run on changed files runs only what it has to. It wraps
+Stryker's vitest runner, and reads the prints that the project's own skore vitest run keeps:
 
 ```bash
-skore --label unit -- vitest run # from the directory Stryker runs in
+skore --label unit -- vitest run # from the directory Stryker runs in, or the one skore.root names
 npx stryker run
 ```
 
@@ -156,35 +156,75 @@ npx stryker run
 }
 ```
 
-A kill is reused only under a strict hold:
+A kill is reused while every test file that killed the mutant (its **killers**) still holds:
 
-- The test files that Stryker's per-test coverage says reach the mutant are exactly the ones
-  that reached it at the kill. A test file that asserts nothing cannot carry forward a kill
-  another file made.
-- Each of them has a print holding now that it also had at the kill, and every input of that
+- Stryker's per-test coverage says each killer still reaches the mutant. Other covering test
+  files may come and go: only a killer vouches for the kill, so a test file that asserts
+  nothing cannot carry forward a kill another file made.
+- Each killer has a print holding now that it also had at the kill, and every input of that
   print — every module the test loaded and every file it read — is byte for byte what it was
   at the kill. A print's allowances for edits inside uncalled functions and for barrels gaining
   names do not apply here: a mutant can send a test into code the unmutated run never called.
 - The mutated file is unchanged since the kill, and since Stryker read it as the run started.
-  So any edit to a file, a comment included, reruns every mutant in it, and every mutant a test
-  that loads it reaches.
+  So any edit to a file, a comment included, reruns every mutant in it, and every mutant a
+  killer that loads it reaches.
 
-One gap remains: a module or file that only the mutated code loads or reads, and the unmutated
-run never did, is in no print, so a change to it alone does not rerun the mutant.
+A timeout names no killer, and neither does a kill whose killing tests are in no covering
+test file, such as a failure at the level of a suite. Those are reused only under the exact
+match: the test files covering the mutant now are exactly the ones that covered it then, and
+each has a print and inputs as they were. A reused timeout is not waited out again. Stryker's
+main process times a mutant out by ending its worker, so the `skore` reporter keeps each
+timeout, and timeouts are reused only where that reporter is listed.
 
-Everything else runs: survivors, timeouts, mutants no test reaches, new mutants, and static
-mutants, which Stryker gives no per-test coverage. So does every mutant of a run without
-`skore.label`, or with a `coverageAnalysis` other than `perTest`. `skore.label` must be the
-label of the skore vitest run; `skore.seal` lists the tools its `--seal` names, and
-`skore.store` is its `--store`, from the root. Test files are named from the directory
-Stryker runs in, as skore names them from the one it runs in, so both run from the same one.
-Kill records are kept in the store under the prints' key, so every worktree shares them.
-Stryker's own `--incremental` settles results before the plugin sees them, so the plugin
-cannot vouch for those.
+Two gaps remain:
+
+- A module or file that only the mutated code loads or reads, and the unmutated run never
+  did, is in no print, so a change to it alone does not rerun the mutant.
+- Under vitest's `isolate: false`, one worker runs several test files in turn. A killer's
+  print holds everything the files before it in that worker read, loaded and ran, but a kill
+  can still depend on state another covering file left behind in a way no print records,
+  and that file may since have changed or stopped covering the mutant.
+
+Under `isolate: false`, Stryker's per-test coverage also shifts with the order the files run
+in: a test file can reach a mutant only because a file before it in the same worker loaded
+the module. Adding a test file can reorder the files after it, and change which files reach
+each mutant. The killers-only rule lets a kill survive that while its killers still reach
+the mutant; a timeout, under the exact match, runs again.
+
+Everything else runs: survivors, mutants no test reaches, new mutants, and static mutants,
+which Stryker gives no per-test coverage. So does every mutant of a run without
+`skore.label`, or with a `coverageAnalysis` other than `perTest`. Stryker's own
+`--incremental` settles results before the plugin sees them, so the plugin cannot vouch for
+those. Kill and timeout records are kept in the store under the prints' key, so every
+worktree shares them.
+
+| Option          | What it is                                                                                    |
+| --------------- | --------------------------------------------------------------------------------------------- |
+| `skore.label`   | the label of the skore vitest run                                                             |
+| `skore.seal`    | the tools that run's `--seal` names                                                           |
+| `skore.store`   | that run's `--store`, from `skore.root`                                                       |
+| `skore.root`    | the directory that run started in, from the directory Stryker runs in (default: the same one) |
+| `skore.explain` | `true` to have the `skore` reporter say why each mutant that ran was not reused               |
+
+skore names test files from the directory its run starts in, and Stryker from the directory
+it runs in. Where they differ, as when the skore run starts at a workspace's root and Stryker
+runs in one of its packages, no print matches until `skore.root` names the skore run's
+directory: `"skore": { "label": "unit", "root": "../.." }` in `packages/domain`. A mutant's
+record is then kept under its file's name from that directory too, though `skore.explain` still
+names mutated files from Stryker's.
 
 The `skore` reporter prints one line at the end of the run:
-`skore: 6 kills reused, 2 mutants ran`. Where no kill was reused, it adds why, when it knows:
-no `skore.label`, no per-test coverage, or no print under the label holding.
+`skore: 6 kills and 1 timeout reused, 2 mutants ran`. Where nothing was reused, it adds why,
+when it knows: no `skore.label`, no per-test coverage, or no print under the label holding.
+With `skore.explain`, it then names each mutant that ran and why its result was not reused,
+from the store as it stood before the first mutant ran:
+
+```
+Why each mutant ran:
+  src/add.js:2 a - b — test/adds.test.js, which killed it, no longer covers it
+  src/math.js:3 1 - 2 — a static mutant, which Stryker gives no per-test coverage
+  src/math.js:9 {} — no print of test/quad.test.js holds with every input byte for byte as it was at the kill
+```
 
 ## Packages
 
@@ -192,13 +232,13 @@ npm has one package, `@tiniestfox/skore`, with no dependencies: a bundle of the 
 packages below, and the rspec plugin's Ruby file beside it. In this repository they are kept
 apart:
 
-| Package          | Contents                                                                                                                                                    |
-| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@skore/core`    | the recording hook, prints, the store, keys, the tree hash, sessions, and the plugin interfaces. No runtime dependencies.                                   |
-| `@skore/vitest`  | the vitest runner plugin: its setup file, the process that runs vitest through its Node API, the failure report, and `--related` selection.                 |
-| `@skore/rspec`   | the RSpec runner plugin, and `rspec-units.rb`, the file it has the project's RSpec require. Unit proofs only.                                               |
-| `@skore/stryker` | the Stryker plugins, shipped as `stryker.mjs`: the `skore` test runner, which wraps the project's vitest runner and reuses kills, and the `skore` reporter. |
-| `skore`          | the CLI: the pnpm resolver, unclaimed stages, the run loop, and `proofs`.                                                                                   |
+| Package          | Contents                                                                                                                                                                                       |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@skore/core`    | the recording hook, prints, the store, keys, the tree hash, sessions, and the plugin interfaces. No runtime dependencies.                                                                      |
+| `@skore/vitest`  | the vitest runner plugin: its setup file, the process that runs vitest through its Node API, the failure report, and `--related` selection.                                                    |
+| `@skore/rspec`   | the RSpec runner plugin, and `rspec-units.rb`, the file it has the project's RSpec require. Unit proofs only.                                                                                  |
+| `@skore/stryker` | the Stryker plugins, shipped as `stryker.mjs`: the `skore` test runner, which wraps the project's vitest runner and reuses kills and timeouts, and the `skore` reporter, which keeps timeouts. |
+| `skore`          | the CLI: the pnpm resolver, unclaimed stages, the run loop, and `proofs`.                                                                                                                      |
 
 There are two kinds of plugin:
 
@@ -244,9 +284,10 @@ type stripping, so there is no build step for development.
 test:packed` packs it, installs it into a project of its own, and runs the flow tests
 against that install. CI runs both.
 
-To release, raise the version in `packages/cli/package.json`, commit, and push a tag
-`v<version>`. The `release` workflow runs the checks again and stages the version on npm.
-It goes live once a maintainer approves it: `npm stage list`, then `npm stage approve <id>`.
+To release, raise the version in `packages/cli/package.json`, turn `CHANGELOG.md`'s
+`Unreleased` heading into `<version> — <date>`, commit, and push a tag `v<version>`. The
+`release` workflow runs the checks again and stages the version on npm. It goes live once a
+maintainer approves it: `npm stage list`, then `npm stage approve <id>`.
 
 ## Site
 

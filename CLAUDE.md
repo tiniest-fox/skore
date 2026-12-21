@@ -67,6 +67,7 @@ which `.orkestra/deploy.sh` reads. Keep it free of a build tool and of dependenc
 | ----------------- | --------------------------------------------------------------------------- | ------------------------- |
 | `README.md`       | what this is, its options, and its plugin shapes                            | **reference** — kept true |
 | `CLAUDE.md`       | this file: what to know before changing anything                            | **reference** — kept true |
+| `CHANGELOG.md`    | what each version changed for users, and what is still unreleased           | **reference** — kept true |
 | `notes/todo/*`    | what we deferred, one file per entry, and the trigger that settles each one | **working** — a queue     |
 | `notes/YYYY-MM/*` | design work, and why it went the way it did                                 | **working** — frozen      |
 

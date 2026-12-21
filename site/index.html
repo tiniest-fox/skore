@@ -805,6 +805,13 @@
             mutant. A module or file that only the mutated code loads or reads is in no print, so a
             change to it alone does not rerun the mutant.
           </p>
+          <h3>Under isolate: false, a reused Stryker kill trusts its killers alone.</h3>
+          <p>
+            Only the test files that killed a mutant vouch for its kill. Where vitest runs several
+            test files in one worker, a kill can depend on state another covering file left behind
+            in a way no print records, and that file may since have changed or stopped covering the
+            mutant.
+          </p>
           <table class="opts" aria-label="Options used here">
             <tbody>
               <tr>
@@ -819,19 +826,23 @@
         <section id="stryker">
           <h2><span class="num">8</span>Reuse Stryker's kills</h2>
           <p class="goal">
-            Run Stryker again without running the mutants your tests already killed.
+            Run Stryker again without running the mutants your tests already killed, or waiting out
+            the ones that already timed out.
           </p>
           <p>
             The Stryker plugin wraps Stryker's vitest runner. It reuses a killed mutant's result
-            only under a strict hold: the test files that Stryker's per-test coverage says reach the
-            mutant are exactly the ones that reached it at the kill, and every module and file each
-            of them loaded is byte for byte what it was at the kill. So any edit to a mutated file,
-            a comment included, reruns every mutant in it. Survivors, timeouts, uncovered mutants,
-            static mutants and new mutants always run.
+            while every test file that killed it still reaches it, by Stryker's per-test coverage,
+            and every module and file each of those killers loaded is byte for byte what it was at
+            the kill. Other covering test files may come and go: only a killer vouches, so a test
+            file that asserts nothing cannot carry forward a kill another file made. A timeout, and
+            a kill no covering test file made, are reused only while the covering test files are
+            exactly the ones they were, each with its inputs unchanged. Any edit to a mutated file,
+            a comment included, reruns every mutant in it. Survivors, uncovered mutants, static
+            mutants and new mutants always run.
           </p>
           <p>
-            It reads the prints that the project's own skore vitest run keeps. Run that first, from
-            the directory Stryker runs in, under the label that the Stryker config names:
+            It reads the prints that the project's own skore vitest run keeps. Run that first, under
+            the label that the Stryker config names:
           </p>
           <pre
             class="term"
@@ -848,22 +859,49 @@
               skore.seal lists the tools that run's
               <a class="optlink" href="#opt-seal"><code>--seal</code></a> names, and skore.store is
               its <a class="optlink" href="#opt-store"><code>--store</code></a
-              >, from the root. Each must match, or no print is found.
+              >, from skore.root. Each must match, or no print is found.
+            </li>
+            <li>
+              skore.root is the directory that skore run started in, from the directory Stryker runs
+              in; by default, the same one. skore names test files from the directory its run starts
+              in, so a run started at a workspace's root matches no test file of a Stryker run in
+              one of its packages until skore.root names it: "root": "../.." in packages/domain.
+            </li>
+            <li>
+              skore.explain, set to true, has the skore reporter say why each mutant that ran was
+              not reused.
             </li>
             <li>A coverageAnalysis other than perTest runs every mutant.</li>
-            <li>Kills are kept in the store, beside the prints, so every worktree shares them.</li>
+            <li>
+              Kills and timeouts are kept in the store, beside the prints, so every worktree shares
+              them. Stryker's main process times a mutant out by ending its worker, so the skore
+              reporter keeps each timeout: list it to have timeouts reused.
+            </li>
+            <li>
+              Under vitest's isolate: false, per-test coverage shifts with the order the test files
+              run in, since a file can reach a mutant only because a file before it in the same
+              worker loaded the module. Adding a test file can reorder the files after it. A kill
+              survives that while its killers still reach the mutant; a timeout runs again.
+            </li>
             <li>
               Stryker's own --incremental settles results before the plugin sees them, so the plugin
               cannot vouch for those.
             </li>
           </ul>
           <p>
-            The skore reporter prints one line at the end of the run, and says why where nothing
-            could be reused:
+            The skore reporter prints one line at the end of the run, names timeouts where it reused
+            any, and says why where nothing could be reused:
           </p>
           <pre
             class="term"
-          ><span class="ln">skore: &lt;N&gt; kills reused, &lt;M&gt; mutants ran</span><span class="ln">skore: 0 kills reused, &lt;M&gt; mutants ran — no kill reused: the Stryker config names no skore.label</span></pre>
+          ><span class="ln">skore: &lt;N&gt; kills reused, &lt;M&gt; mutants ran</span><span class="ln">skore: &lt;N&gt; kills and &lt;T&gt; timeouts reused, &lt;M&gt; mutants ran</span><span class="ln">skore: 0 kills reused, &lt;M&gt; mutants ran — no kill reused: the Stryker config names no skore.label</span></pre>
+          <p>
+            With skore.explain, it then names each mutant that ran and why its result was not
+            reused, from the store as it stood before the first mutant ran:
+          </p>
+          <pre
+            class="term"
+          ><span class="ln">Why each mutant ran:</span><span class="ln">  src/add.js:2 a - b — test/adds.test.js, which killed it, no longer covers it</span><span class="ln">  src/math.js:3 1 - 2 — a static mutant, which Stryker gives no per-test coverage</span></pre>
         </section>
         <section id="options">
           <h2>Options, A to Z</h2>
