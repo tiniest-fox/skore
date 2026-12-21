@@ -192,9 +192,45 @@ the module. Adding a test file can reorder the files after it, and change which 
 each mutant. The killers-only rule lets a kill survive that while its killers still reach
 the mutant; a timeout, under the exact match, runs again.
 
+A print says nothing of the config Stryker runs vitest with, since the skore run loaded its
+own. So every kill, timeout and dry-run part also depends on the **mutation config**, each
+file of it byte for byte:
+
+- the Stryker config file;
+- the Vitest config file each vitest project was loaded from, as `vitest.configFile` names
+  it, and every file that config imports, as Vite records them;
+- each file its `setupFiles` and `globalSetup` name;
+- each file `skore.inputs` lists, from the directory Stryker runs in: anything else the run
+  depends on, such as a fixture a setup file reads.
+
+An edit to any of them reruns every mutant and the whole dry run, and reverting the edit
+finds the earlier results again. Where the plugin cannot read one of those files, or the
+Vitest instance does not name them, it reuses and keeps nothing, runs the whole dry run, and
+its closing line says why.
+
+The plugin follows no file past that list. An option given on Stryker's command line rather
+than in its config file, a file a JavaScript Stryker config imports, and a file a setup file
+imports are not part of the mutation config, so an edit to one reuses the earlier results:
+list such a file in `skore.inputs`, and keep such an option in the Stryker config file.
+
+skore records no environment variable. Where one changes what the tests do, as a level that
+picks how many cases run, name it in `skore.env`:
+`"skore": { "label": "unit", "env": ["TEST_LEVEL"] }`. A kill, a timeout or a dry-run part is then reused only by a run where
+each named variable has the value it had, and an unset variable differs from an empty one.
+The prints still come from the one skore run under `skore.label`, so a mutation run at
+`TEST_LEVEL=standard` and one at `quick` read the same prints and keep their results apart.
+
+Order matters most for code that caches answers in a module, such as a rule that memoizes a
+time-zone offset: the first test to call it fills the cache and reaches the mutant, and every
+later test reads the cache. Fix the order of the files with a vitest `sequence.sequencer`
+whose `sort` orders them by path. Then, in a setup file, clear those caches before each test
+file, or run the files that use them in a vitest project with `isolate: true`. The setup
+file is part of the mutation config, so an edit to it reruns what it could affect.
+
 Everything else runs: survivors, mutants no test reaches, new mutants, and static mutants,
 which Stryker gives no per-test coverage. So does every mutant of a run without
-`skore.label`, or with a `coverageAnalysis` other than `perTest`, and its whole dry run.
+`skore.label`, with a `coverageAnalysis` other than `perTest`, or whose mutation config the
+plugin cannot read, and its whole dry run.
 Stryker's own `--incremental` settles results before the plugin sees them, so the plugin
 cannot vouch for those.
 
@@ -223,8 +259,9 @@ the order the files run in, so the dry run runs whole and nothing of it is kept;
 dry run of a project whose Vitest instance or instrumented files the plugin cannot read, or
 whose mutated files are not in the directory the plugin takes as Stryker's.
 
-Kill, timeout and dry-run records are kept in the store under the prints' key, so every
-worktree shares them.
+Kill, timeout and dry-run records are kept in the store under a key made of the prints' key,
+the mutation config and the `skore.env` values, so every worktree with the same config shares
+them.
 
 | Option          | What it is                                                                                    |
 | --------------- | --------------------------------------------------------------------------------------------- |
@@ -233,6 +270,8 @@ worktree shares them.
 | `skore.store`   | that run's `--store`, from `skore.root`                                                       |
 | `skore.root`    | the directory that run started in, from the directory Stryker runs in (default: the same one) |
 | `skore.explain` | `true` to have the `skore` reporter say why each mutant that ran was not reused               |
+| `skore.env`     | the environment variables whose values a kill, a timeout or a dry-run part was made under     |
+| `skore.inputs`  | more files of the mutation config, from the directory Stryker runs in                         |
 
 skore names test files from the directory its run starts in, and Stryker from the directory
 it runs in. Where they differ, as when the skore run starts at a workspace's root and Stryker
@@ -244,7 +283,8 @@ names mutated files from Stryker's.
 The `skore` reporter prints one line at the end of the run:
 `skore: 6 kills and 1 timeout reused, 2 mutants ran, dry run reused for 3 of 4 test files`.
 Where no kill or timeout was reused, it adds why,
-when it knows: no `skore.label`, no per-test coverage, or no print under the label holding.
+when it knows: no `skore.label`, no per-test coverage, a mutation config it cannot read, or
+no print under the label holding.
 With `skore.explain`, it then names each mutant that ran and why its result was not reused,
 from the store as it stood before the first mutant ran:
 
