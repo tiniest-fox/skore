@@ -209,8 +209,9 @@ worktree shares them.
 skore names test files from the directory its run starts in, and Stryker from the directory
 it runs in. Where they differ, as when the skore run starts at a workspace's root and Stryker
 runs in one of its packages, no print matches until `skore.root` names the skore run's
-directory: `"skore": { "label": "unit", "root": "../.." }` in `packages/domain`. The mutated
-files are then named from it too.
+directory: `"skore": { "label": "unit", "root": "../.." }` in `packages/domain`. A mutant's
+record is then kept under its file's name from that directory too, though `skore.explain` still
+names mutated files from Stryker's.
 
 The `skore` reporter prints one line at the end of the run:
 `skore: 6 kills and 1 timeout reused, 2 mutants ran`. Where nothing was reused, it adds why,
@@ -285,7 +286,8 @@ against that install. CI runs both.
 
 To release, raise the version in `packages/cli/package.json`, turn `CHANGELOG.md`'s
 `Unreleased` heading into `<version> — <date>`, commit, and push a tag `v<version>`. The
-`release` workflow runs the checks again and stages the version on npm. It goes live once a maintainer approves it: `npm stage list`, then `npm stage approve <id>`.
+`release` workflow runs the checks again and stages the version on npm. It goes live once a
+maintainer approves it: `npm stage list`, then `npm stage approve <id>`.
 
 ## Site
 
