@@ -17,9 +17,11 @@
 // Stryker's dry run, which learns each test's time and coverage with no mutant active, runs
 // only the test files whose kept record does not stand (see `dry-run.ts`); the rest answer
 // from their records. It runs whole, as Stryker would run it, and keeps no record, where the
-// plugin cannot vouch: no label, a `coverageAnalysis` other than `perTest`, a vitest project
-// with `isolate: false`, a Vitest instance or instrumented file it cannot read, or a
-// mutated file whose original is not where it takes Stryker's directory to be.
+// plugin cannot vouch: no label, a `coverageAnalysis` other than `perTest`, a Vitest instance
+// or instrumented file it cannot read, or a mutated file whose original is not where it takes
+// Stryker's directory to be. Where any vitest project sets `isolate: false`, a test file run
+// without the ones before it can fail for want of what they leave behind, so a run of some
+// files that errs or fails a test is discarded, and the whole dry run runs in its place.
 //
 // Stryker's main process times a mutant out by ending its worker, so the worker never sees
 // the result: the reporter keeps each timeout, in the main process, from the run options
@@ -28,6 +30,7 @@
 // Stryker runs this module in its own process and in each worker. It imports the project's
 // `@stryker-mutator/vitest-runner` from the project at run time, as Stryker does.
 
+import { randomUUID } from "node:crypto"
 import { existsSync, readFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { isAbsolute, join, posix, relative, resolve, sep } from "node:path"
@@ -46,6 +49,7 @@ import {
 } from "@stryker-mutator/api/plugin"
 import type { Reporter } from "@stryker-mutator/api/report"
 import {
+  type CompleteDryRunResult,
   type DryRunOptions,
   type DryRunResult,
   DryRunStatus,
@@ -53,14 +57,21 @@ import {
   type MutantRunResult,
   MutantRunStatus,
   type TestRunner,
+  TestStatus,
 } from "@stryker-mutator/api/test-runner"
 import {
   decodeDryRun,
   dryRecordOf,
+  earlierThan,
+  fileOfTest,
   type Held,
   type Mutated,
   mergedRun,
   mutatedOf,
+  type Ran,
+  reachedIn,
+  type Started,
+  sharesAsThen,
   stands,
 } from "./dry-run.ts"
 import {
@@ -340,6 +351,52 @@ const listingOf = async (inner: TestRunner): Promise<Listing | undefined> => {
   return { isolated, files: [...new Set(files)] }
 }
 
+/** When each test file of `inner`'s last run started, by path, less those Vitest gives no start for. */
+const startsOf = (inner: TestRunner): ReadonlyMap<string, Started> => {
+  const state = fieldOf(fieldOf(inner, "ctx"), "state")
+  const get = fieldOf(state, "getFiles")
+  const files: unknown = typeof get === "function" ? Reflect.apply(get, state, []) : []
+  const starts = new Map<string, Started>()
+  const untold = new Set<string>()
+  for (const file of Array.isArray(files) ? files : []) {
+    const path = fieldOf(file, "filepath")
+    const at = fieldOf(fieldOf(file, "result"), "startTime")
+    if (typeof path !== "string") continue
+    if (typeof at !== "number") {
+      untold.add(path)
+      continue
+    }
+    const known = starts.get(path)
+    starts.set(path, {
+      first: Math.min(at, known?.first ?? at),
+      last: Math.max(at, known?.last ?? at),
+    })
+  }
+  for (const path of untold) starts.delete(path)
+  return starts
+}
+
+/**
+ * Keep the runs `inner` makes from now on out of Vitest's cache of results, and return what
+ * undoes that, or `undefined` where the cache is not shaped as Vitest 4's or 5's. Vitest runs
+ * first the test files its cache says failed last, so a test file that failed for want of one
+ * before it would run before it in the whole dry run too, and in the next Stryker run.
+ */
+const holdResults = (inner: TestRunner): (() => void) | undefined => {
+  const cache = fieldOf(fieldOf(inner, "ctx"), "cache")
+  const results = fieldOf(cache, "results")
+  const [owner, name] =
+    typeof fieldOf(cache, "_update") === "function"
+      ? [cache, "_update"]
+      : [results, "updateResults"]
+  if (typeof owner !== "object" || owner === null) return undefined
+  if (typeof fieldOf(owner, name) !== "function") return undefined
+  Object.defineProperty(owner, name, { value: () => undefined, configurable: true })
+  return () => {
+    Reflect.deleteProperty(owner, name)
+  }
+}
+
 /** Where a dry run's files are: Stryker's own directory, and the sandbox copy of it the worker runs in. */
 interface Directories {
   readonly stryker: string
@@ -396,6 +453,124 @@ const inputsOf = async (
 /** What a dry run the plugin answered tells the reporter: how many test files it reused, of how many. */
 const DRY_RUN_MARK = "skoreDryRun"
 
+/** A run of some test files, or of none, and its overhead as Stryker counts it. */
+interface Timed {
+  readonly fresh: DryRunResult | undefined
+  /** The run's wall time less every test's own, in milliseconds. */
+  readonly overheadMs: number
+}
+
+const timedRun = async (
+  inner: TestRunner,
+  dry: DryRunOptions,
+  testFiles: string[],
+): Promise<Timed> => {
+  if (testFiles.length === 0) return { fresh: undefined, overheadMs: 0 }
+  const started = performance.now()
+  const fresh = await inner.dryRun({ ...dry, testFiles })
+  const grossMs = performance.now() - started
+  const tests = fresh.status === DryRunStatus.Complete ? fresh.tests : []
+  const netMs = tests.reduce((sum, t) => sum + t.timeSpentMs, 0)
+  return { fresh, overheadMs: Math.max(0, grossMs - netMs) }
+}
+
+/** Whether a run completed with no test failed. */
+const passed = (fresh: DryRunResult | undefined): boolean =>
+  fresh === undefined ||
+  (fresh.status === DryRunStatus.Complete &&
+    fresh.tests.every((t) => t.status !== TestStatus.Failed))
+
+/** A test file of a dry run: its path, and its name from the skore run's directory. */
+interface Unit {
+  readonly path: string
+  /** The file as its test ids name it. */
+  readonly file: string
+  readonly unit: string
+}
+
+/** A dry run of the test files in `toRun`, with the records of `held` to answer for the rest. */
+interface Partly {
+  readonly held: readonly Held[]
+  readonly toRun: readonly Unit[]
+  readonly timed: Timed
+}
+
+/**
+ * `units` run but for those `standing` answers for. With isolation off, a test file can fail
+ * without the held ones before it, where a whole run passes: then all of `units` run instead.
+ */
+const ranWith = async (
+  inner: TestRunner,
+  dry: DryRunOptions,
+  units: readonly Unit[],
+  standing: readonly Held[],
+  isolated: boolean,
+): Promise<Partly> => {
+  const run = (some: readonly Unit[]): Promise<Timed> =>
+    timedRun(
+      inner,
+      dry,
+      some.map((u) => u.path),
+    )
+  const reusing = new Set(standing.map((h) => h.path))
+  const toRun = units.filter((u) => !reusing.has(u.path))
+  if (isolated || toRun.length === 0 || toRun.length === units.length)
+    return { held: standing, toRun, timed: await run(toRun) }
+  const release = holdResults(inner)
+  if (release !== undefined) {
+    const timed = await run(toRun)
+      .catch(() => undefined)
+      .finally(release)
+    if (timed !== undefined && passed(timed.fresh)) return { held: standing, toRun, timed }
+  }
+  return { held: [], toRun: units, timed: await run(units) }
+}
+
+/** What a dry run's records are judged by and made from. */
+interface Basis {
+  readonly mutated: readonly Mutated[]
+  readonly vouching: ReadonlyMap<string, Vouching>
+  readonly inputs: ReadonlyMap<string, ReadonlySet<string>>
+}
+
+/** Keep a record of each of `units` that `fresh` ran and has a print holding. */
+const keepParts = async (
+  place: Place,
+  fresh: CompleteDryRunResult,
+  units: readonly Unit[],
+  basis: Basis,
+  overheadMs: number,
+  /** When each test file started, under `isolate: false`; `undefined` with isolation on. */
+  starts: ReadonlyMap<string, Started> | undefined,
+): Promise<void> => {
+  const { mutated, vouching, inputs } = basis
+  const run = randomUUID()
+  const reached = reachedIn(fresh.mutantCoverage, mutated)
+  const ranOf = ({ path, file, unit }: Unit): Ran => ({
+    unit,
+    reached: reached.get(file) ?? new Set(),
+    prints: vouching.get(unit) ?? new Map(),
+    started: starts?.get(path),
+  })
+  const ran = units.map(ranOf)
+  const ranFiles = new Set(fresh.tests.map((t) => fileOfTest(t.id))).size
+  const keeping = units.map(async (of) => {
+    const tests = fresh.tests.filter((t) => t.id.startsWith(`${of.file}#`))
+    if (tests.length === 0) return
+    const prints = vouching.get(of.unit) ?? new Map<string, string>()
+    const named = new Set<string>()
+    for (const name of prints.keys()) for (const input of inputs.get(name) ?? []) named.add(input)
+    const origin =
+      starts === undefined
+        ? { overheadMs: overheadMs / ranFiles }
+        : { shared: { run, overheadMs, earlier: earlierThan(ranOf(of), ran, named) } }
+    const record = dryRecordOf(tests, fresh.mutantCoverage, mutated, prints, named, origin)
+    if (record !== undefined)
+      await place.store.keepDryRun(place.key, of.unit, JSON.stringify(record))
+  })
+  await Promise.all(keeping)
+}
+
 /**
  * Stryker's dry run, `dry`, with every test file whose record stands answered from it and
  * the rest run by `inner`, which keeps a record of each that ran and has a print holding.
@@ -409,51 +584,51 @@ export const dryRunOf = async (
   at: Directories = { stryker: STRYKER, sandbox: process.cwd() },
 ): Promise<DryRunResult> => {
   const listing = await listingOf(inner)
-  const mutated = listing?.isolated === true ? mutatedIn(dry.files, place, at) : undefined
+  const mutated = mutatedIn(dry.files, place, at)
   if (listing === undefined || mutated === undefined || listing.files.length === 0)
     return inner.dryRun(dry)
+  const { isolated } = listing
   const wanted = dry.testFiles === undefined ? undefined : new Set(dry.testFiles)
-  const files = listing.files.filter((f) => wanted?.has(f) ?? true)
-  const fileOf = (path: string): string => nameFrom(process.cwd(), path)
-  const units = new Map(files.map((path) => [path, place.unitOf(fileOf(path))]))
-  const vouching = await vouchingFor([...units.values()], reading)
+  const units = listing.files
+    .filter((path) => wanted?.has(path) ?? true)
+    .map((path): Unit => {
+      const file = nameFrom(process.cwd(), path)
+      return { path, file, unit: place.unitOf(file) }
+    })
+  const vouching = await vouchingFor(
+    units.map((u) => u.unit),
+    reading,
+  )
   const inputs = await inputsOf(vouching, reading)
   const records = await Promise.all(
-    files.map(async (path) => {
-      const unit = units.get(path) ?? ""
+    units.map(async ({ path, file, unit }): Promise<Held | undefined> => {
       const record = decodeDryRun(await place.store.dryRun(place.key, unit))
       const stood =
         record !== undefined &&
+        sharesAsThen(record, isolated, vouching) &&
         stands(record, vouching.get(unit) ?? new Map(), (p) => inputs.get(p), mutated)
-      return stood ? { record, file: fileOf(path), path } : undefined
+      return stood ? { record, file, path } : undefined
     }),
   )
-  const held = records.filter((r): r is Held => r !== undefined)
-  const toRun = files.filter((path) => !held.some((h) => h.path === path))
-  const started = performance.now()
-  const fresh = toRun.length === 0 ? undefined : await inner.dryRun({ ...dry, testFiles: toRun })
-  const grossMs = performance.now() - started
+  const standing = records.filter((r) => r !== undefined)
+  const { held, toRun, timed } = await ranWith(inner, dry, units, standing, isolated)
+  const { fresh, overheadMs } = timed
   if (fresh !== undefined && fresh.status !== DryRunStatus.Complete) return fresh
-  // This run's overhead, as Stryker counts it, shared over the test files it ran.
-  const ranFiles = new Set((fresh?.tests ?? []).map((t) => t.id.slice(0, t.id.indexOf("#")))).size
-  const netMs = (fresh?.tests ?? []).reduce((sum, t) => sum + t.timeSpentMs, 0)
-  const overheadMs = ranFiles === 0 ? 0 : Math.max(0, grossMs - netMs) / ranFiles
-  const { result, reused } = mergedRun(fresh, held, mutated, { overheadMs, factor })
-  const keeping = toRun.map(async (path) => {
-    const file = fileOf(path)
-    const tests = (fresh?.tests ?? []).filter((t) => t.id.startsWith(`${file}#`))
-    const unit = units.get(path) ?? ""
-    const of = vouching.get(unit) ?? new Map<string, string>()
-    const named = new Set<string>()
-    for (const name of of.keys()) for (const input of inputs.get(name) ?? []) named.add(input)
-    const record =
-      tests.length === 0
-        ? undefined
-        : dryRecordOf(tests, fresh?.mutantCoverage, mutated, of, named, overheadMs)
-    if (record !== undefined) await place.store.keepDryRun(place.key, unit, JSON.stringify(record))
-  })
-  await Promise.all(keeping)
-  const total = new Set(result.tests.map((t) => t.id.slice(0, t.id.indexOf("#")))).size
+  const ranFiles = new Set((fresh?.tests ?? []).map((t) => fileOfTest(t.id))).size
+  const shareMs = ranFiles === 0 ? 0 : overheadMs / ranFiles
+  const timing = { overheadMs: isolated ? shareMs : overheadMs, factor }
+  const { result, reused } = mergedRun(fresh, held, mutated, timing)
+  // With isolation off, a failed test stops the files after it, which then report no coverage.
+  if (fresh !== undefined && (isolated || passed(fresh)))
+    await keepParts(
+      place,
+      fresh,
+      toRun,
+      { mutated, vouching, inputs },
+      overheadMs,
+      isolated ? undefined : startsOf(inner),
+    )
+  const total = new Set(result.tests.map((t) => fileOfTest(t.id))).size
   return Object.assign(result, { [DRY_RUN_MARK]: { reused, total } })
 }
 
@@ -560,7 +735,7 @@ const dryReuseOf = (result: DryRunResult): DryReuse | undefined => {
   if (result.status !== DryRunStatus.Complete) return undefined
   const mark = fieldOf(result, DRY_RUN_MARK)
   const reused = fieldOf(mark, "reused")
-  const total = new Set(result.tests.map((t) => t.id.slice(0, t.id.indexOf("#")))).size
+  const total = new Set(result.tests.map((t) => fileOfTest(t.id))).size
   return { reused: typeof reused === "number" ? reused : 0, total }
 }
 

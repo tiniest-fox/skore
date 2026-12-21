@@ -83,10 +83,11 @@ describe("the skore runner's dry run", () => {
     expect({ calls, kept }).toEqual({ calls: [options], kept: false })
   })
 
-  it("runs whole and keeps nothing where a vitest project sets isolate: false", async () => {
+  it("runs only the test files no record stands for under isolate: false too", async () => {
     const { runner, calls } = innerWith(vitestOf(false))
     const { options, kept } = await dryRunIn(runner, readable)
-    expect({ calls, kept }).toEqual({ calls: [options], kept: false })
+    expect(calls).toEqual([{ ...options, testFiles: ["/sandbox/test/a.test.js"] }])
+    expect(kept).toBe(false)
   })
 
   it("runs whole and keeps nothing where a mutated file cannot be read", async () => {

@@ -3,6 +3,16 @@
 What changed in each version of `@tiniestfox/skore`, newest first. `README.md` says how
 each part works today.
 
+## Unreleased
+
+- **Stryker's dry run is reused per test file under vitest's `isolate: false` too**, where
+  it ran whole before. An unchanged test file is reused unless a test file that ran before
+  it, and reached a mutated file it also loads, has changed. A partial dry run that errs
+  or fails a test is discarded, and the whole dry run runs. Test files that affect each
+  other through a global or a callback can still leave a mutant reported as survived or
+  uncovered that a whole dry run would have led Stryker to kill. The parts 0.4.0 kept
+  count as kept with isolation on, and still answer there.
+
 ## 0.4.0 — 2026-12-21
 
 The Stryker plugin reuses more of a mutation run's results, and says why it reran the rest.
