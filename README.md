@@ -218,6 +218,13 @@ reverse. If any vitest project sets `isolate: false`, the whole run counts as no
 A print made under `isolate: false` also names everything the files before it in skore's own
 worker loaded, so an edit to one test file reruns the files that followed it there too.
 
+With `isolate: false` and Stryker's `ignoreStatic` on, a kept part also depends on each
+earlier test file that may have reached such a mutated file outside a test, from a
+`beforeAll` or as the test file loads: Stryker then ignores a mutant only such code reaches,
+so a reused part could hide a kill. Stryker does not say which test file reached it, so
+every earlier test file counts whose prints name that mutated file, or that has no print. So
+fewer test files are reused with `ignoreStatic` on.
+
 A test file that runs without the reused ones before it can fail for want of what they leave
 behind. Where a partial dry run errs or has a failing test, the plugin discards it and runs
 the whole dry run; both count toward Stryker's `dryRunTimeoutMinutes`.
@@ -240,7 +247,8 @@ mutant that hangs.
 Stryker's static coverage, the mutants a module reaches as it loads, is not split by test
 file: each kept part holds the static coverage of the whole run that kept it, and the plugin
 takes the union. A stale entry has Stryker run a mutant as static, against every test, where
-it would otherwise have been left as uncovered.
+it would otherwise have been left as uncovered. With `ignoreStatic` on, Stryker reports that
+mutant as ignored instead.
 
 The dry run runs whole, and nothing of it is kept, for a project whose Vitest instance or
 instrumented files the plugin cannot read, or whose mutated files are not in the directory

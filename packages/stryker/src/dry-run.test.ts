@@ -21,6 +21,7 @@ import {
   reachedIn,
   type SharedRun,
   sharesAsThen,
+  staticsIn,
   stands,
 } from "./dry-run.ts"
 
@@ -133,11 +134,21 @@ describe("a dry-run record", () => {
   })
 
   it("keeps its run under isolate: false, and no overhead share the version before it would read", () => {
-    const shared = { run: "r1", overheadMs: 900, earlier: { "test/b.test.js": { p2: "s2" } } }
+    const shared = {
+      run: "r1",
+      overheadMs: 900,
+      earlier: { "test/b.test.js": { p2: "s2" } },
+      earlierStatic: { "test/c.test.js": {} },
+    }
     const kept = recordOfAdd(shared)
     expect(kept.overheadMs).toBeUndefined()
     expect(decodeDryRun(JSON.stringify(kept))?.shared).toEqual(shared)
-    for (const broken of [[], { ...shared, run: 1 }, { ...shared, earlier: { b: { p: 1 } } }])
+    for (const broken of [
+      [],
+      { ...shared, run: 1 },
+      { ...shared, earlier: { b: { p: 1 } } },
+      { ...shared, earlierStatic: undefined },
+    ])
       expect(decodeDryRun(JSON.stringify({ ...kept, overheadMs: 1, shared: broken }))).toBe(
         undefined,
       )
@@ -258,12 +269,21 @@ describe("a dry run made of kept records and a fresh run", () => {
   })
 })
 
-/** A test file a dry run ran, which reached the files `reached` names. */
-const ran = (unit: string, reached: readonly string[], started?: number): Ran => ({
+/**
+ * A test file a dry run ran, whose tests reached the files `reached` names and whose one print
+ * names those and `loaded`.
+ */
+const ran = (
+  unit: string,
+  reached: readonly string[],
+  started?: number,
+  loaded: readonly string[] = [],
+): Ran => ({
   unit,
   reached: new Set(reached),
   prints: new Map([[`print of ${unit}`, "s"]]),
-  started: started === undefined ? undefined : { first: started, last: started },
+  inputs: new Set([...reached, ...loaded]),
+  started: { first: started ?? -Infinity, last: started ?? Infinity },
 })
 
 describe("a dry run under isolate: false", () => {
@@ -279,35 +299,80 @@ describe("a dry run under isolate: false", () => {
   it("names as earlier each test file that ran before and reached a file the prints name", () => {
     const of = ran("b", ["src/x.js"], 20)
     const all = [ran("a", ["src/x.js"], 10), ran("other", ["src/y.js"], 11), of]
-    const named = new Set(["src/x.js"])
-    const a = { a: { "print of a": "s" } }
-    expect(earlierThan(of, [...all, ran("c", ["src/x.js"], 30)], named)).toEqual(a)
+    const earlier = (more: Ran) => earlierThan(of, [...all, more], new Set()).earlier
+    expect(earlier(ran("c", ["src/x.js"], 30))).toEqual({ a: { "print of a": "s" } })
     // Started in the same millisecond, or with no start known: either may have run before it.
-    expect(earlierThan(of, [...all, ran("c", ["src/x.js"], 20)], named)).toHaveProperty("c")
-    expect(earlierThan(of, [...all, ran("c", ["src/x.js"])], named)).toHaveProperty("c")
+    expect(earlier(ran("c", ["src/x.js"], 20))).toHaveProperty("c")
+    expect(earlier(ran("c", ["src/x.js"]))).toHaveProperty("c")
     // Run by two projects, once before it and once after.
-    const twice = { ...ran("c", ["src/x.js"]), started: { first: 5, last: 30 } }
-    expect(earlierThan(of, [...all, twice], named)).toHaveProperty("c")
+    expect(earlier({ ...ran("c", ["src/x.js"]), started: { first: 5, last: 30 } })).toHaveProperty(
+      "c",
+    )
+  })
+
+  it("names apart each earlier test file that may have reached such a file outside a test", () => {
+    const of = ran("b", ["src/x.js"], 20, ["src/z.js"])
+    const statics = staticsIn({ perTest: {}, static: { "2": 1 } }, THEN)
+    expect(statics).toEqual(new Set(["src/sub.js"]))
+    const all = [
+      ran("tested", ["src/x.js"], 1),
+      ran("loads", [], 2, ["src/x.js"]),
+      { ...ran("unprinted", [], 3), prints: new Map<string, string>() },
+      ran("elsewhere", [], 4, ["src/y.js"]),
+      // `z.js` has no static coverage, so nothing reached it outside a test.
+      ran("nothing static", [], 5, ["src/z.js"]),
+      of,
+      ran("later", [], 30, ["src/x.js"]),
+    ]
+    expect(earlierThan(of, all, new Set(["src/x.js", "src/y.js"]))).toEqual({
+      earlier: { tested: { "print of tested": "s" } },
+      earlierStatic: { loads: { "print of loads": "s" }, unprinted: {} },
+    })
+    // None where the record's own prints name no file with static coverage.
+    expect(earlierThan(of, all, new Set(["src/y.js"])).earlierStatic).toEqual({})
+  })
+
+  it("holds a record to what an earlier test file reached outside a test only with ignoreStatic", () => {
+    const kept = recordOfAdd({
+      run: "r",
+      overheadMs: 1,
+      earlier: {},
+      earlierStatic: { b: { p1: "s1" } },
+    })
+    const changed = new Map([["b", new Map([["p1", "s2"]])]])
+    expect(sharesAsThen(kept, false, false, changed)).toBe(true)
+    expect(sharesAsThen(kept, false, true, changed)).toBe(false)
+    expect(sharesAsThen(kept, false, true, new Map([["b", new Map([["p1", "s1"]])]]))).toBe(true)
   })
 
   it("reuses a record only under its own isolation, while each earlier test file holds a print it had", () => {
-    const kept = recordOfAdd({ run: "r", overheadMs: 1, earlier: { b: { p1: "s1", p2: "s2" } } })
+    const kept = recordOfAdd({
+      run: "r",
+      overheadMs: 1,
+      earlier: { b: { p1: "s1", p2: "s2" } },
+      earlierStatic: {},
+    })
     const holding = new Map([["b", new Map([["p2", "s2"]])]])
-    expect(sharesAsThen(kept, false, holding)).toBe(true)
-    expect(sharesAsThen(kept, true, holding)).toBe(false)
-    expect(sharesAsThen(recordOfAdd(), true, holding)).toBe(true)
-    expect(sharesAsThen(recordOfAdd(), false, holding)).toBe(false)
+    expect(sharesAsThen(kept, false, false, holding)).toBe(true)
+    expect(sharesAsThen(kept, true, false, holding)).toBe(false)
+    expect(sharesAsThen(recordOfAdd(), true, true, holding)).toBe(true)
+    expect(sharesAsThen(recordOfAdd(), false, false, holding)).toBe(false)
     // Another snapshot, a test file gone, and one that had no print.
-    expect(sharesAsThen(kept, false, new Map([["b", new Map([["p2", "s3"]])]]))).toBe(false)
-    expect(sharesAsThen(kept, false, new Map())).toBe(false)
-    const unprinted = recordOfAdd({ run: "r", overheadMs: 1, earlier: { b: {} } })
-    expect(sharesAsThen(unprinted, false, holding)).toBe(false)
+    expect(sharesAsThen(kept, false, false, new Map([["b", new Map([["p2", "s3"]])]]))).toBe(false)
+    expect(sharesAsThen(kept, false, false, new Map())).toBe(false)
+    const unprinted = recordOfAdd({
+      run: "r",
+      overheadMs: 1,
+      earlier: { b: {} },
+      earlierStatic: {},
+    })
+    expect(sharesAsThen(unprinted, false, false, holding)).toBe(false)
   })
 
   it("counts each run's overhead once, however many test files are held from it", () => {
     const from = (run: string, overheadMs: number, count: number) =>
       Array.from({ length: count }, (_, i) => ({
-        record: recordOfAdd({ run, overheadMs, earlier: {} }),
+        record: recordOfAdd({ run, overheadMs, earlier: {}, earlierStatic: {} }),
         file: `test/${run}${String(i)}.test.js`,
         path: `/sandbox/test/${run}${String(i)}.test.js`,
       }))

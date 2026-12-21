@@ -57,7 +57,8 @@ const dryRunIn = async (
     coverageAnalysis: "perTest",
     files: [mutated(dir)],
   }
-  await dryRunOf(runner, options, place, readingOf(place), 1.5, {
+  const timing = { timeoutFactor: 1.5, ignoreStatic: false }
+  await dryRunOf(runner, options, place, readingOf(place), timing, {
     stryker: stryker ?? dir,
     sandbox: dir,
   })

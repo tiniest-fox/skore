@@ -38,7 +38,7 @@ import { pathToFileURL } from "node:url"
 import { printKey } from "@skore/core/keys"
 import { THIS_MACHINE } from "@skore/core/machine"
 import { openStore, type Store, storeDir } from "@skore/core/store"
-import type { MutantResult } from "@stryker-mutator/api/core"
+import type { MutantResult, StrykerOptions } from "@stryker-mutator/api/core"
 import {
   commonTokens,
   declareFactoryPlugin,
@@ -72,6 +72,7 @@ import {
   reachedIn,
   type Started,
   sharesAsThen,
+  staticsIn,
   stands,
 } from "./dry-run.ts"
 import {
@@ -351,28 +352,22 @@ const listingOf = async (inner: TestRunner): Promise<Listing | undefined> => {
   return { isolated, files: [...new Set(files)] }
 }
 
-/** When each test file of `inner`'s last run started, by path, less those Vitest gives no start for. */
+/** When each test file of `inner`'s last run started, by path: only those Vitest ran are in it. */
 const startsOf = (inner: TestRunner): ReadonlyMap<string, Started> => {
   const state = fieldOf(fieldOf(inner, "ctx"), "state")
   const get = fieldOf(state, "getFiles")
   const files: unknown = typeof get === "function" ? Reflect.apply(get, state, []) : []
   const starts = new Map<string, Started>()
-  const untold = new Set<string>()
   for (const file of Array.isArray(files) ? files : []) {
     const path = fieldOf(file, "filepath")
     const at = fieldOf(fieldOf(file, "result"), "startTime")
     if (typeof path !== "string") continue
-    if (typeof at !== "number") {
-      untold.add(path)
-      continue
-    }
-    const known = starts.get(path)
+    const known = starts.get(path) ?? { first: Infinity, last: -Infinity }
     starts.set(path, {
-      first: Math.min(at, known?.first ?? at),
-      last: Math.max(at, known?.last ?? at),
+      first: Math.min(known.first, typeof at === "number" ? at : -Infinity),
+      last: Math.max(known.last, typeof at === "number" ? at : Infinity),
     })
   }
-  for (const path of untold) starts.delete(path)
   return starts
 }
 
@@ -546,24 +541,39 @@ const keepParts = async (
   const { mutated, vouching, inputs } = basis
   const run = randomUUID()
   const reached = reachedIn(fresh.mutantCoverage, mutated)
-  const ranOf = ({ path, file, unit }: Unit): Ran => ({
-    unit,
-    reached: reached.get(file) ?? new Set(),
-    prints: vouching.get(unit) ?? new Map(),
-    started: starts?.get(path),
-  })
-  const ran = units.map(ranOf)
+  const statics = staticsIn(fresh.mutantCoverage, mutated)
+  const namedBy = (unit: string): ReadonlySet<string> => {
+    const named = new Set<string>()
+    for (const name of vouching.get(unit)?.keys() ?? [])
+      for (const input of inputs.get(name) ?? []) named.add(input)
+    return named
+  }
+  const ran = new Map<string, Ran>()
+  for (const { path, file, unit } of units) {
+    const started = starts?.get(path)
+    // Vitest leaves out a test file that reaches no mutated file: it ran before nothing.
+    if (started === undefined) continue
+    ran.set(unit, {
+      unit,
+      reached: reached.get(file) ?? new Set(),
+      prints: vouching.get(unit) ?? new Map(),
+      inputs: namedBy(unit),
+      started,
+    })
+  }
   const ranFiles = new Set(fresh.tests.map((t) => fileOfTest(t.id))).size
   const keeping = units.map(async (of) => {
     const tests = fresh.tests.filter((t) => t.id.startsWith(`${of.file}#`))
     if (tests.length === 0) return
     const prints = vouching.get(of.unit) ?? new Map<string, string>()
-    const named = new Set<string>()
-    for (const name of prints.keys()) for (const input of inputs.get(name) ?? []) named.add(input)
+    const here = ran.get(of.unit)
+    // Under `isolate: false`, a test file whose run cannot be found has no order to keep.
+    if (starts !== undefined && here === undefined) return
     const origin =
-      starts === undefined
+      here === undefined
         ? { overheadMs: overheadMs / ranFiles }
-        : { shared: { run, overheadMs, earlier: earlierThan(ranOf(of), ran, named) } }
+        : { shared: { run, overheadMs, ...earlierThan(here, [...ran.values()], statics) } }
+    const named = here?.inputs ?? namedBy(of.unit)
     const record = dryRecordOf(tests, fresh.mutantCoverage, mutated, prints, named, origin)
     if (record !== undefined)
       await place.store.keepDryRun(place.key, of.unit, JSON.stringify(record))
@@ -580,7 +590,7 @@ export const dryRunOf = async (
   dry: DryRunOptions,
   place: Place,
   reading: Reading,
-  factor: number,
+  options: Pick<StrykerOptions, "timeoutFactor" | "ignoreStatic">,
   at: Directories = { stryker: STRYKER, sandbox: process.cwd() },
 ): Promise<DryRunResult> => {
   const listing = await listingOf(inner)
@@ -605,7 +615,7 @@ export const dryRunOf = async (
       const record = decodeDryRun(await place.store.dryRun(place.key, unit))
       const stood =
         record !== undefined &&
-        sharesAsThen(record, isolated, vouching) &&
+        sharesAsThen(record, isolated, options.ignoreStatic, vouching) &&
         stands(record, vouching.get(unit) ?? new Map(), (p) => inputs.get(p), mutated)
       return stood ? { record, file, path } : undefined
     }),
@@ -616,7 +626,7 @@ export const dryRunOf = async (
   if (fresh !== undefined && fresh.status !== DryRunStatus.Complete) return fresh
   const ranFiles = new Set((fresh?.tests ?? []).map((t) => fileOfTest(t.id))).size
   const shareMs = ranFiles === 0 ? 0 : overheadMs / ranFiles
-  const timing = { overheadMs: isolated ? shareMs : overheadMs, factor }
+  const timing = { overheadMs: isolated ? shareMs : overheadMs, factor: options.timeoutFactor }
   const { result, reused } = mergedRun(fresh, held, mutated, timing)
   // With isolation off, a failed test stops the files after it, which then report no coverage.
   if (fresh !== undefined && (isolated || passed(fresh)))
@@ -650,7 +660,7 @@ const createRunner = (injector: Injector<PluginContext>): TestRunner => {
       const place = refused === undefined ? placeOf(options, STRYKER) : undefined
       if (place === undefined) return inner.dryRun(dry)
       found ??= { place, reading: readingOf(place) }
-      return dryRunOf(inner, dry, place, found.reading, options.timeoutFactor)
+      return dryRunOf(inner, dry, place, found.reading, options)
     },
     mutantRun: async (run) => {
       const inner = await ready

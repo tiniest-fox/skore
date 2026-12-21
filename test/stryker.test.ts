@@ -281,9 +281,10 @@ const edit = (dir: string, file: string, from: string, to: string): void => {
 const mutated = (
   files: Readonly<Record<string, string>> = FILES,
   skoreOptions: object = {},
+  extra: object = {},
 ): { readonly dir: string; readonly first: Mutated } => {
   const dir = project(files, true)
-  config(dir, { label: LABEL, store: ".store", ...skoreOptions })
+  config(dir, { label: LABEL, store: ".store", ...skoreOptions }, extra)
   tests(dir)
   return { dir, first: stryker(dir) }
 }
@@ -492,6 +493,70 @@ export function name(n) {
       expect(after.planned["src/rules.js:8 2 - 3"]?.coveredBy).toEqual(["test/c.test.js#c"])
       expect(after.outcomes["src/rules.js:8 2 - 3"]).toBe("Killed")
       expect(after.planned).toEqual(unplugged(dir))
+    },
+  )
+
+  /** `b` fills the cache of `rules.js` with `fill`, outside its test, and `c` takes the answer. */
+  const filledOutside = (fill: string): Readonly<Record<string, string>> => ({
+    "package.json": FILES["package.json"] ?? "",
+    "vitest.config.js": SHARED,
+    "test/ran.js": FILES["test/ran.js"] ?? "",
+    "src/sub.js": FILES["src/sub.js"] ?? "",
+    "src/rules.js": `let kept
+export function rules() {
+  kept ??= compute()
+  return kept
+}
+
+function compute() {
+  return 2 + 3
+}
+`,
+    "test/b.test.js": `import { beforeAll } from "vitest"\n${using("b", "rules", "expect(typeof rules).toBe('function')")}${fill}\n`,
+    "test/c.test.js": using("c", "rules", "expect(rules()).toBe(5)"),
+    "test/d.test.js": using("d", "sub", "expect(sub(3, 1)).toBe(2)"),
+  })
+  const COMPUTED = "src/rules.js:8 2 - 3"
+
+  it.each([
+    ["in beforeAll", "beforeAll(() => { rules() })"],
+    ["as it loads", "rules()"],
+  ])(
+    "reruns with ignoreStatic a test file that used a cache a changed one before it filled %s",
+    { timeout: 180_000 },
+    (_, fill) => {
+      const { dir, first } = mutated(filledOutside(fill), {}, { ignoreStatic: true })
+      expect(first.outcomes[COMPUTED]).toBe("Ignored")
+      expect(stryker(dir).dry).toEqual([])
+
+      edit(dir, "test/b.test.js", fill, "beforeAll(() => {})")
+      tests(dir)
+      const after = stryker(dir)
+      expect(after.dry).toEqual(["b", "c"])
+      expect(after.line).toMatch(/, dry run reused for 1 of 3 test files$/u)
+      expect(after.outcomes[COMPUTED]).toBe("Killed")
+      unplugged(dir)
+      expect(outcomesIn(dir)[COMPUTED]).toBe("Killed")
+    },
+  )
+
+  it(
+    "reuses that test file without ignoreStatic, and reruns it once ignoreStatic is on",
+    { timeout: 180_000 },
+    () => {
+      const fill = "beforeAll(() => { rules() })"
+      const { dir } = mutated(filledOutside(fill))
+      edit(dir, "test/b.test.js", fill, "beforeAll(() => {})")
+      tests(dir)
+      const off = stryker(dir)
+      expect(off.dry).toEqual(["b"])
+      expect(off.outcomes[COMPUTED]).toBe("Killed")
+
+      // The part kept without it names `b` as it was, so it does not stand.
+      config(dir, { label: LABEL, store: ".store" }, { ignoreStatic: true })
+      const on = stryker(dir)
+      expect(on.dry).toEqual(["c"])
+      expect(on.planned[COMPUTED]?.coveredBy).toEqual(["test/c.test.js#c"])
     },
   )
 

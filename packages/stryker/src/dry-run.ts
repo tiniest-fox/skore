@@ -25,12 +25,21 @@
 // way, such as a global or a module's variable a test file sets, is not seen. A record kept
 // with isolation on never answers with it off, nor the reverse.
 //
+// What an earlier file reached outside its tests, from a `beforeAll` or as it loaded, is static
+// coverage. Without Stryker's `ignoreStatic` that loses nothing: the record holds the static
+// entry, and Stryker runs its mutant against every test. With `ignoreStatic` on, Stryker ignores
+// a mutant that only static coverage names, so an entry gone stale would hide the kill of a file
+// that took the cached answer. A record therefore also names, apart, each earlier file that may
+// have reached such a mutated file statically: the run has a static entry in a mutated file the
+// record's prints name, and the earlier file's prints name it too, or it has none. They are
+// always kept, and asked for only with `ignoreStatic` on.
+//
 // Static coverage cannot be told apart by test file, so each record keeps the whole static
 // coverage of the run that kept it, and a result takes the union of the entries whose file
 // is instrumented as it was then. A test file's own static entries are in files it loaded,
 // which its record stands on; the rest are other files', which those files' own runs or
-// records give. A stale entry only has Stryker run a mutant as static, against every test,
-// where it would have had no coverage.
+// records give. A stale entry has Stryker run a mutant as static, against every test, where it
+// would have had no coverage, or with `ignoreStatic` on report it as ignored, not uncovered.
 //
 // Stryker gives each mutant a time limit of its covering tests' times, times its timeout
 // factor, plus a fixed allowance, plus an overhead: the dry run's wall time less every test's
@@ -117,12 +126,17 @@ export interface SharedRun {
   readonly run: string
   /** The whole overhead of the run, in milliseconds. */
   readonly overheadMs: number
+  /** Each test file that ran before the record's and whose tests reached a mutated file its prints name. */
+  readonly earlier: Earlier
   /**
-   * Each test file that ran before the record's and reached a mutated file its prints name, with
-   * the snapshot of each print of it that held then, by print name.
+   * Each other test file that ran before the record's and may have reached a mutated file its
+   * prints name outside any test, which matters only where Stryker ignores static mutants.
    */
-  readonly earlier: Readonly<Record<string, Readonly<Record<string, string>>>>
+  readonly earlierStatic: Earlier
 }
+
+/** Test files, each with the snapshot of each print of it that held, by print name. */
+type Earlier = Readonly<Record<string, Readonly<Record<string, string>>>>
 
 /**
  * What a record keeps of the run it came from: with isolation on, its share of the overhead, in
@@ -250,7 +264,20 @@ export const reachedIn = (
   return reached
 }
 
-/** When a test file started, in milliseconds: its first and last start, where several projects ran it. */
+/** The mutated files with static coverage in a run. */
+export const staticsIn = (
+  coverage: MutantCoverage | undefined,
+  files: readonly Mutated[],
+): ReadonlySet<string> => {
+  const ids = idsOf(files)
+  const named = Object.keys(coverage?.static ?? {}).map((id) => ids.placeOf(id)?.[0])
+  return new Set(named.filter((file) => file !== undefined))
+}
+
+/**
+ * When a test file started, in milliseconds: its first and last start, where several projects
+ * ran it, and -Infinity and Infinity where that cannot be told.
+ */
 export interface Started {
   readonly first: number
   readonly last: number
@@ -264,31 +291,34 @@ export interface Ran {
   readonly reached: ReadonlySet<string>
   /** The snapshot of each print of it that holds, by print name. */
   readonly prints: ReadonlyMap<string, string>
-  /** When it started, or `undefined` where that cannot be told. */
-  readonly started: Started | undefined
+  /** The files those prints name. */
+  readonly inputs: ReadonlySet<string>
+  readonly started: Started
 }
 
 /**
- * The test files of `ran` a record of `of` depends on: each that ran before it, or may have,
- * and reached one of `inputs`, the files its prints name.
+ * The test files of `ran` a record of `of` depends on: each that ran before it, or may have, and
+ * reached a mutated file its prints name, in a test or, where the file is one of `statics`, those
+ * with static coverage, perhaps outside one.
  */
 export const earlierThan = (
   of: Ran,
   ran: readonly Ran[],
-  inputs: ReadonlySet<string>,
-): SharedRun["earlier"] =>
-  Object.fromEntries(
-    ran
-      .filter((other) => {
-        if (other.unit === of.unit) return false
-        const after =
-          other.started !== undefined &&
-          of.started !== undefined &&
-          other.started.first > of.started.last
-        return !after && [...other.reached].some((file) => inputs.has(file))
-      })
-      .map((other) => [other.unit, Object.fromEntries(other.prints)]),
-  )
+  statics: ReadonlySet<string>,
+): Pick<SharedRun, "earlier" | "earlierStatic"> => {
+  const shared = [...statics].filter((file) => of.inputs.has(file))
+  const earlier: Record<string, Readonly<Record<string, string>>> = {}
+  const earlierStatic: Record<string, Readonly<Record<string, string>>> = {}
+  for (const other of ran) {
+    if (other.unit === of.unit || other.started.first > of.started.last) continue
+    if ([...other.reached].some((file) => of.inputs.has(file)))
+      earlier[other.unit] = Object.fromEntries(other.prints)
+    // With no print, nothing says which files it loaded.
+    else if (shared.some((file) => other.prints.size === 0 || other.inputs.has(file)))
+      earlierStatic[other.unit] = Object.fromEntries(other.prints)
+  }
+  return { earlier, earlierStatic }
+}
 
 const isHit = (value: unknown): value is Hit =>
   Array.isArray(value) &&
@@ -322,20 +352,18 @@ const isKeptTest = (value: unknown): value is KeptTest =>
   typeof Reflect.get(value, "skipped") === "boolean" &&
   isPosition(Reflect.get(value, "startPosition"))
 
+const isEarlier = (value: unknown): value is Earlier =>
+  typeof value === "object" && value !== null && Object.values(value).every(isStrings)
+
 const sharedOf = (value: unknown): SharedRun | undefined => {
   if (typeof value !== "object" || value === null) return undefined
   const run: unknown = Reflect.get(value, "run")
   const overheadMs: unknown = Reflect.get(value, "overheadMs")
   const earlier: unknown = Reflect.get(value, "earlier")
+  const earlierStatic: unknown = Reflect.get(value, "earlierStatic")
   if (typeof run !== "string" || !isOverhead(overheadMs)) return undefined
-  if (typeof earlier !== "object" || earlier === null) return undefined
-  const units = Object.entries(earlier)
-  const known = units.filter((entry): entry is [string, Readonly<Record<string, string>>] =>
-    isStrings(entry[1]),
-  )
-  return known.length === units.length
-    ? { run, overheadMs, earlier: Object.fromEntries(known) }
-    : undefined
+  if (!isEarlier(earlier) || !isEarlier(earlierStatic)) return undefined
+  return { run, overheadMs, earlier, earlierStatic }
 }
 
 const isOverhead = (value: unknown): value is number => typeof value === "number" && value >= 0
@@ -409,20 +437,25 @@ export const stands = (
 
 /**
  * Whether `record` was kept under this run's isolation and, with that off, every test file it
- * names as earlier is unchanged: `vouching` holds the snapshot of each print that holds now, by
+ * names as earlier is unchanged, those that count only where Stryker ignores static mutants
+ * included where `ignoreStatic` is set: `vouching` holds the snapshot of each print that holds now, by
  * test file and print name, of every test file of this run.
  */
 export const sharesAsThen = (
   record: DryRunRecord,
   isolated: boolean,
+  ignoreStatic: boolean,
   vouching: ReadonlyMap<string, ReadonlyMap<string, string>>,
 ): boolean => {
   if (record.shared === undefined) return isolated
   if (isolated) return false
-  return Object.entries(record.shared.earlier).every(([unit, prints]) => {
-    const now = vouching.get(unit)
-    return Object.entries(prints).some(([print, sha]) => now?.get(print) === sha)
-  })
+  const unchanged = (earlier: Earlier): boolean =>
+    Object.entries(earlier).every(([unit, prints]) => {
+      const now = vouching.get(unit)
+      return Object.entries(prints).some(([print, sha]) => now?.get(print) === sha)
+    })
+  const { earlier, earlierStatic } = record.shared
+  return unchanged(earlier) && (!ignoreStatic || unchanged(earlierStatic))
 }
 
 /** A record that stands, with the names its tests take in this run. */
