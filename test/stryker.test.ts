@@ -1,6 +1,6 @@
 // The Stryker plugin, on real Stryker: a project's tests run through skore under a label,
 // then Stryker runs with `"testRunner": "skore"` and that label, and each case reads which
-// mutants the second Stryker run reused and the line the `skore` reporter printed.
+// mutants the second Stryker run reused and what the `skore` reporter printed.
 
 import { spawnSync } from "node:child_process"
 import { readFileSync, writeFileSync } from "node:fs"
@@ -71,7 +71,10 @@ const config = (dir: string, skoreOptions: object | undefined, extra: object = {
 type Outcomes = Readonly<Record<string, string>>
 
 interface Mutated {
+  /** The reporter's closing line. */
   readonly line: string
+  /** The lines the reporter printed after it. */
+  readonly explained: readonly string[]
   readonly outcomes: Outcomes
 }
 
@@ -87,9 +90,12 @@ const outcomesIn = (dir: string): Outcomes => {
       const line = String(field(field(field(m, "location"), "start"), "line"))
       const status = String(field(m, "status"))
       const reason = field(m, "statusReason")
-      const reused =
-        status === "Killed" && typeof reason === "string" && reason.startsWith("reused by skore: ")
-      outcomes[`${file}:${line} ${String(field(m, "replacement"))}`] = reused ? "reused" : status
+      const reused = typeof reason === "string" && reason.startsWith("reused by skore: ")
+      outcomes[`${file}:${line} ${String(field(m, "replacement"))}`] = !reused
+        ? status
+        : status === "Killed"
+          ? "reused"
+          : `reused ${status}`
     }
   }
   return outcomes
@@ -104,8 +110,14 @@ const stryker = (dir: string): Mutated => {
   })
   if (ran.status !== 0)
     throw new Error(`stryker exited ${String(ran.status)}:\n${ran.stdout}${ran.stderr}`)
-  const line = ran.stdout.split("\n").find((l) => l.startsWith("skore: ")) ?? ran.stdout
-  return { line, outcomes: outcomesIn(dir) }
+  const lines = ran.stdout.split("\n")
+  const at = lines.findIndex((l) => l.startsWith("skore: "))
+  const line = lines[at] ?? ran.stdout
+  const rest = at < 0 ? [] : lines.slice(at + 1)
+  const end = rest.findIndex((l, i) => i > 0 && !l.startsWith("  "))
+  const explained =
+    rest[0] === "Why each mutant ran:" ? rest.slice(0, end < 0 ? undefined : end) : []
+  return { line, explained, outcomes: outcomesIn(dir) }
 }
 
 const tests = (dir: string): void => {
@@ -124,9 +136,10 @@ const edit = (dir: string, file: string, from: string, to: string): void => {
 /** A project of `files` with its tests run through skore and Stryker run once. */
 const mutated = (
   files: Readonly<Record<string, string>> = FILES,
+  skoreOptions: object = {},
 ): { readonly dir: string; readonly first: Mutated } => {
   const dir = project(files, true)
-  config(dir, { label: LABEL, store: ".store" })
+  config(dir, { label: LABEL, store: ".store", ...skoreOptions })
   tests(dir)
   return { dir, first: stryker(dir) }
 }
@@ -282,35 +295,154 @@ test("pick", () => expect(pick(5)).toBe(5))
   )
 
   it(
-    "reruns a kill once the test file that made it stops covering the mutant",
+    "reruns a kill once the test file that made it stops covering the mutant, and says why",
     { timeout: 180_000 },
     () => {
-      const { dir, first } = mutated({
-        "package.json": FILES["package.json"] ?? "",
-        "vitest.config.js": FILES["vitest.config.js"] ?? "",
-        "src/add.js": "export function add(a, b) {\n  return a + b\n}\n",
-        "test/adds.test.js": `import { expect, test } from "vitest"
+      const { dir, first } = mutated(
+        {
+          "package.json": FILES["package.json"] ?? "",
+          "vitest.config.js": FILES["vitest.config.js"] ?? "",
+          "src/add.js": "export function add(a, b) {\n  return a + b\n}\n",
+          "test/adds.test.js": `import { expect, test } from "vitest"
 import { add } from "../src/add.js"
 test("adds", () => expect(add(1, 2)).toBe(3))
 `,
-        // Covers `add`, and asserts nothing.
-        "test/calls.test.js": `import { test } from "vitest"
+          // Covers `add`, and asserts nothing.
+          "test/calls.test.js": `import { test } from "vitest"
 import { add } from "../src/add.js"
 test("calls", () => {
   add(1, 2)
 })
 `,
-      })
+        },
+        { explain: true },
+      )
       expect(first.outcomes).toEqual({
         "src/add.js:1 {}": "Killed",
         "src/add.js:2 a - b": "Killed",
       })
+      expect(first.explained).toEqual([
+        "Why each mutant ran:",
+        "  src/add.js:1 {} — no kill or timeout is recorded for it in this text of src/add.js: a new mutant, or src/add.js changed",
+        "  src/add.js:2 a - b — no kill or timeout is recorded for it in this text of src/add.js: a new mutant, or src/add.js changed",
+      ])
       edit(dir, "test/adds.test.js", "expect(add(1, 2))", "expect(1 + 2)")
       tests(dir)
-      expect(stryker(dir).outcomes).toEqual({
+      const after = stryker(dir)
+      expect(after.outcomes).toEqual({
         "src/add.js:1 {}": "Survived",
         "src/add.js:2 a - b": "Survived",
       })
+      expect(after.explained).toEqual([
+        "Why each mutant ran:",
+        "  src/add.js:1 {} — test/adds.test.js, which killed it, no longer covers it",
+        "  src/add.js:2 a - b — test/adds.test.js, which killed it, no longer covers it",
+      ])
+    },
+  )
+
+  it(
+    "reuses a kill while a covering test file that did not kill it joins",
+    { timeout: 180_000 },
+    () => {
+      const { dir } = mutated()
+      // Covers `add`, and asserts nothing.
+      writeFileSync(
+        join(dir, "test/calls.test.js"),
+        `import { test } from "vitest"\nimport { add } from "../src/math.js"\ntest("calls", () => {\n  add(1, 2)\n})\n`,
+      )
+      tests(dir)
+      const after = stryker(dir)
+      expect(after.outcomes).toEqual(REUSED_ALL)
+      expect(after.line).toBe("skore: 6 kills reused, 2 mutants ran")
+      // Without `skore.explain`, the closing line is all the reporter prints.
+      expect(after.explained).toEqual([])
+    },
+  )
+
+  it(
+    "reuses a timeout while its covering test files and their inputs are as they were",
+    { timeout: 240_000 },
+    () => {
+      const { dir, first } = mutated({
+        "package.json": FILES["package.json"] ?? "",
+        "vitest.config.js": FILES["vitest.config.js"] ?? "",
+        "src/count.js": `export function count(n) {
+  let i = 0
+  while (i < n) {
+    i++
+  }
+  return i
+}
+`,
+        "test/count.test.js": `import { expect, test } from "vitest"
+import { count } from "../src/count.js"
+test("count", () => expect(count(3)).toBe(3))
+`,
+      })
+      const COUNTED: Outcomes = {
+        "src/count.js:1 {}": "Killed",
+        "src/count.js:3 false": "Killed",
+        "src/count.js:3 i <= n": "Killed",
+        "src/count.js:3 i >= n": "Killed",
+        "src/count.js:3 {}": "Timeout",
+        "src/count.js:4 i--": "Timeout",
+      }
+      expect(first.outcomes).toEqual(COUNTED)
+
+      const second = stryker(dir)
+      expect(second.outcomes).toEqual({
+        "src/count.js:1 {}": "reused",
+        "src/count.js:3 false": "reused",
+        "src/count.js:3 i <= n": "reused",
+        "src/count.js:3 i >= n": "reused",
+        "src/count.js:3 {}": "reused Timeout",
+        "src/count.js:4 i--": "reused Timeout",
+      })
+      expect(second.line).toBe("skore: 4 kills and 2 timeouts reused, 0 mutants ran")
+
+      // The covering test file's own text is an input of its print.
+      edit(dir, "test/count.test.js", "count(3)).toBe(3)", "count(4)).toBe(4)")
+      tests(dir)
+      const changed = stryker(dir)
+      expect(changed.outcomes).toEqual(COUNTED)
+      expect(changed.line).toBe("skore: 0 kills reused, 6 mutants ran")
+    },
+  )
+
+  it(
+    "reuses kills from prints a skore run started above Stryker's directory made, named by skore.root",
+    { timeout: 240_000 },
+    () => {
+      const dir = project(
+        {
+          "package.json": FILES["package.json"] ?? "",
+          "vitest.config.js": `export default { test: { include: ["packages/*/test/**/*.test.js"] } }\n`,
+          "packages/sub/package.json": FILES["package.json"] ?? "",
+          "packages/sub/vitest.config.js": FILES["vitest.config.js"] ?? "",
+          "packages/sub/src/sub.js": FILES["src/sub.js"] ?? "",
+          "packages/sub/test/sub.test.js": FILES["test/sub.test.js"] ?? "",
+        },
+        true,
+      )
+      const sub = join(dir, "packages", "sub")
+      tests(dir)
+
+      // Without skore.root, Stryker names test files from its own directory, as no print does.
+      config(sub, { label: LABEL, store: "../../.store" })
+      stryker(sub)
+      expect(stryker(sub).line).toBe(
+        'skore: 0 kills reused, 2 mutants ran — no kill reused: no print under the skore.label "unit" holds',
+      )
+
+      config(sub, { label: LABEL, store: ".store", root: "../.." })
+      expect(stryker(sub).line).toBe("skore: 0 kills reused, 2 mutants ran")
+      const again = stryker(sub)
+      expect(again.outcomes).toEqual({
+        "src/sub.js:1 {}": "reused",
+        "src/sub.js:2 a + b": "reused",
+      })
+      expect(again.line).toBe("skore: 2 kills reused, 0 mutants ran")
     },
   )
 

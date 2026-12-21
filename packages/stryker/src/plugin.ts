@@ -1,24 +1,29 @@
 // skore's Stryker plugins: a test runner, `skore`, that wraps the project's vitest runner
-// and answers a mutant with a kill it already saw while nothing that kill depends on has
-// changed, and a reporter, `skore`, that says at the end how many kills the run reused.
+// and answers a mutant with a kill or a timeout it already saw while nothing that result
+// depends on has changed, and a reporter, `skore`, that keeps each timeout and says at the
+// end how many results the run reused, and with `skore.explain` why each other mutant ran.
 //
 // The prints are the ones the project's own skore vitest run keeps, under the label the
-// Stryker config names as `skore.label`, read from the store that run uses. Stryker runs
-// the tests in a sandbox, so test ids and the store are named from the project's root:
-// skore and Stryker run from the same directory.
+// Stryker config names as `skore.label`, read from the store that run uses. skore names
+// test files from the directory its run started in: Stryker's own, or the one
+// `skore.root` names from it. Stryker's test ids are named from Stryker's directory, so
+// each is named from that root before it is looked up, as is each mutated file.
 //
-// A mutant runs as Stryker would run it wherever the plugin cannot vouch for a kill: no
+// A mutant runs as Stryker would run it wherever the plugin cannot vouch for a result: no
 // label, a `coverageAnalysis` other than `perTest`, a mutant with no covering tests named
-// (a static one, or a run whose dry run gave no coverage), covering test files other than
-// the ones at the kill, one without a print whose every input is byte for byte what it was
-// at the kill (see `kills.ts`), or a mutated file changed since the run started.
+// (a static one, or a run whose dry run gave no coverage), a mutated file changed since the
+// run started, or a record `missOf` refuses (see `kills.ts`).
+//
+// Stryker's main process times a mutant out by ending its worker, so the worker never sees
+// the result: the reporter keeps each timeout, in the main process, from the run options
+// Stryker planned for the mutant. Kills are kept by the worker that saw them.
 //
 // Stryker runs this module in its own process and in each worker. It imports the project's
 // `@stryker-mutator/vitest-runner` from the project at run time, as Stryker does.
 
 import { readFileSync } from "node:fs"
 import { createRequire } from "node:module"
-import { isAbsolute, join, relative, resolve, sep } from "node:path"
+import { isAbsolute, join, posix, relative, resolve, sep } from "node:path"
 import { pathToFileURL } from "node:url"
 import { printKey } from "@skore/core/keys"
 import { THIS_MACHINE } from "@skore/core/machine"
@@ -34,7 +39,6 @@ import {
 } from "@stryker-mutator/api/plugin"
 import type { Reporter } from "@stryker-mutator/api/report"
 import {
-  type KilledMutantRunResult,
   type MutantRunOptions,
   type MutantRunResult,
   MutantRunStatus,
@@ -43,37 +47,48 @@ import {
 import {
   type Configured,
   decodeKill,
+  type KillRecord,
+  type Miss,
+  missOf,
+  type Outcome,
   recordOf,
   REUSED,
   refusalOf,
-  reusable,
   skoreOptionsOf,
+  unitOfTest,
   unitsOf,
   type Vouching,
 } from "./kills.ts"
 import { changedSince, identityOf } from "./mutant.ts"
 
-/** Where a run's records are: the store, the key of its prints, and the project's root. */
+/** Where a run's records are: the store, the key of its prints, and how it names test files. */
 interface Place {
   readonly store: Store
   readonly key: string
+  /** The directory the skore run started in, which its test files are named from. */
   readonly root: string
+  /** The test file a Stryker test id names, from `root`. */
+  readonly unitOf: (id: string) => string
 }
 
-const placeOf = (options: Configured, root: string): Place | undefined => {
+/** Where the records are for a Stryker run in `stryker`, its own directory. */
+const placeOf = (options: Configured, stryker: string): Place | undefined => {
   const skore = skoreOptionsOf(options)
   if (skore.label === undefined) return undefined
+  const root = resolve(stryker, skore.root ?? ".")
+  const from = relative(root, stryker).split(sep).join("/")
   return {
     store: openStore(
       storeDir(root, skore.store === undefined ? undefined : resolve(root, skore.store)),
     ),
     key: printKey({ label: skore.label, machine: THIS_MACHINE, sealed: skore.seal }),
     root,
+    unitOf: (id) => posix.join(from, unitOfTest(id)),
   }
 }
 
 /**
- * The project's root, from a worker in Stryker's sandbox: the mutant's own file less the
+ * Stryker's directory, from a worker in Stryker's sandbox: the mutant's own file less the
  * path its sandbox copy has inside the sandbox, which is this process's directory.
  */
 const rootOf = (options: MutantRunOptions): string | undefined => {
@@ -115,7 +130,7 @@ const vitestRunner = async (injector: Injector<PluginContext>): Promise<TestRunn
 
 /** What the runner decided for one mutant before running it. */
 type Decision =
-  | { readonly reused: KilledMutantRunResult }
+  | { readonly reused: MutantRunResult }
   | { readonly keep: (result: MutantRunResult) => Promise<void> }
   | undefined
 
@@ -175,39 +190,87 @@ const vouchingFor = async (
   return new Map(each)
 }
 
+/** What is known of one mutant before it runs: why it runs regardless, or its record and why that cannot stand. */
+type Judgment =
+  | { readonly runs: string }
+  | {
+      readonly identity: string
+      readonly units: readonly string[]
+      readonly vouching: ReadonlyMap<string, Vouching>
+      readonly record: KillRecord | undefined
+      readonly miss: Miss | undefined
+    }
+
+const judge = async (
+  place: Place,
+  options: MutantRunOptions,
+  reading: Reading,
+): Promise<Judgment> => {
+  const mutant = options.activeMutant
+  if (options.mutantActivation === "static")
+    return { runs: "a static mutant, which Stryker gives no per-test coverage" }
+  const filter = options.testFilter
+  if (filter === undefined || filter.length === 0)
+    return { runs: "Stryker named no test covering it" }
+  // Stryker's locations are into the file as the run started.
+  if (changedSince([mutant.fileName], STARTED))
+    return { runs: `${relative(process.cwd(), mutant.fileName)} changed since the run started` }
+  const identity = identityOf(
+    { ...mutant, file: relative(place.root, mutant.fileName) },
+    readFileSync(mutant.fileName, "utf8"),
+  )
+  // Read before anything is awaited: the reporter judges each mutant as Stryker plans the
+  // run, and must see its record as it stood then, before a worker replaces it.
+  const recorded = place.store.kill(place.key, identity)
+  const units = unitsOf(filter, place.unitOf)
+  const vouching = await vouchingFor(units, reading)
+  const record = decodeKill(await recorded)
+  return { identity, units, vouching, record, miss: missOf(record, units, vouching, place.unitOf) }
+}
+
+/** The result a reused record answers with. */
+const answerOf = (record: KillRecord): MutantRunResult =>
+  record.status === "Timeout"
+    ? { status: MutantRunStatus.Timeout, reason: `${REUSED}${record.failureMessage}` }
+    : {
+        status: MutantRunStatus.Killed,
+        killedBy: [...record.killedBy],
+        failureMessage: `${REUSED}${record.failureMessage}`,
+        nrOfTests: 0,
+      }
+
+/** Keep `result` as the record of the mutant `judged` is of, where its file is still the one Stryker read. */
+const keep = async (
+  place: Place,
+  options: MutantRunOptions,
+  judged: Judgment,
+  result: {
+    readonly status: Outcome
+    readonly killedBy: readonly string[]
+    readonly failureMessage: string
+  },
+): Promise<void> => {
+  if ("runs" in judged) return
+  if (changedSince([options.activeMutant.fileName], STARTED)) return
+  const kept = recordOf(result, judged.units, judged.vouching, place.unitOf)
+  if (kept !== undefined)
+    await place.store.keepKill(place.key, judged.identity, JSON.stringify(kept))
+}
+
 const decide = async (
   place: Place,
   options: MutantRunOptions,
   reading: Reading,
 ): Promise<Decision> => {
-  const filter = options.testFilter
-  if (filter === undefined || filter.length === 0 || options.mutantActivation === "static")
-    return undefined
-  const mutant = options.activeMutant
-  // Stryker's locations are into the file as the run started.
-  if (changedSince([mutant.fileName], STARTED)) return undefined
-  const identity = identityOf(
-    { ...mutant, file: relative(place.root, mutant.fileName) },
-    readFileSync(mutant.fileName, "utf8"),
-  )
-  const units = unitsOf(filter)
-  const vouching = await vouchingFor(units, reading)
-  const record = decodeKill(await place.store.kill(place.key, identity))
-  if (record !== undefined && reusable(record, units, vouching))
-    return {
-      reused: {
-        status: MutantRunStatus.Killed,
-        killedBy: [...record.killedBy],
-        failureMessage: `${REUSED}${record.failureMessage}`,
-        nrOfTests: 0,
-      },
-    }
+  const judged = await judge(place, options, reading)
+  if ("runs" in judged) return undefined
+  if (judged.record !== undefined && judged.miss === undefined)
+    return { reused: answerOf(judged.record) }
   return {
+    // A timeout the worker sees is kept by the reporter, which sees every timeout.
     keep: async (result) => {
       if (result.status !== MutantRunStatus.Killed) return
-      if (changedSince([mutant.fileName], STARTED)) return
-      const kept = recordOf(result, units, vouching)
-      if (kept !== undefined) await place.store.keepKill(place.key, identity, JSON.stringify(kept))
+      await keep(place, options, judged, { ...result, status: "Killed" })
     },
   }
 }
@@ -254,30 +317,152 @@ const RAN = new Set<MutantResult["status"]>(["Killed", "Survived", "Timeout", "R
 const plural = (n: number, one: string, many: string): string =>
   `${String(n)} ${n === 1 ? one : many}`
 
-/** Why no kill could be reused: the run's settings, or no print holding under its label. */
-const whyNone = async (options: Configured, root: string): Promise<string | undefined> => {
+/** Why no kill could be reused: the run's settings, or no print under its label holding. */
+const whyNone = async (options: Configured, stryker: string): Promise<string | undefined> => {
   const refused = refusalOf(options)
   if (refused !== undefined) return refused
-  const place = placeOf(options, root)
+  const place = placeOf(options, stryker)
   if (place === undefined) return undefined
-  const printed = await place.store.printed(place.key, root)
+  const printed = await place.store.printed(place.key, place.root)
   return printed.length === 0
     ? `no print under the skore.label "${skoreOptionsOf(options).label ?? ""}" holds`
     : undefined
 }
 
+/** A miss in words, naming the input that moved where a print no longer holds. */
+const sayMiss = (
+  miss: Miss,
+  record: KillRecord | undefined,
+  file: string,
+  misses: ReadonlyMap<string, string>,
+): string => {
+  const then = record?.status === "Timeout" ? "the timeout" : "the kill"
+  switch (miss.kind) {
+    case "unrecorded":
+      return `no kill or timeout is recorded for it in this text of ${file}: a new mutant, or ${file} changed`
+    case "left":
+      return miss.killer
+        ? `${miss.unit}, which killed it, no longer covers it`
+        : `${miss.unit} covered it at ${then} and no longer does`
+    case "joined":
+      return `${miss.unit} covers it now and did not at ${then}`
+    case "unheld": {
+      const why = misses.get(miss.unit)
+      return `no print of ${miss.unit} holds${why === undefined ? "" : `: ${why}`}`
+    }
+    case "changed":
+      return `no print of ${miss.unit} holds with every input byte for byte as it was at ${then}`
+  }
+}
+
+/** A mutant as the explanation names it: its file from Stryker's directory, its line, and its replacement. */
+const mutantName = (options: MutantRunOptions): string => {
+  const mutant = options.activeMutant
+  return `${relative(process.cwd(), mutant.fileName)}:${String(mutant.location.start.line + 1)} ${mutant.replacement}`
+}
+
+const isReused = (result: Readonly<MutantResult>): boolean =>
+  (result.status === "Killed" || result.status === "Timeout") &&
+  (result.statusReason ?? "").startsWith(REUSED)
+
 const createReporter = (options: Configured): Reporter => {
-  let reused = 0
-  let ran = 0
+  const stryker = process.cwd()
+  const refused = refusalOf(options)
+  const place = refused === undefined ? placeOf(options, stryker) : undefined
+  const explain = skoreOptionsOf(options).explain
+  let reading: Reading | undefined
+  const readingHere = (at: Place): Reading => {
+    reading ??= readingOf(at)
+    return reading
+  }
+  /** The run options Stryker planned for each mutant it runs, by its id. */
+  const planned = new Map<string, MutantRunOptions>()
+  /** Why each planned mutant would not be reused, worked out before any of them ran. */
+  const reasons = new Map<string, Promise<string>>()
+  const kept: Promise<void>[] = []
+  const ranIds: string[] = []
+  let kills = 0
+  let timeouts = 0
+
+  const reasonFor = async (
+    run: MutantRunOptions,
+    misses: Promise<ReadonlyMap<string, string>>,
+  ): Promise<string> => {
+    if (refused !== undefined) return refused
+    if (place === undefined) return "the Stryker config names no skore.label"
+    const judged = await judge(place, run, readingHere(place))
+    if ("runs" in judged) return judged.runs
+    if (judged.miss === undefined) return "its record held as the run was planned"
+    return sayMiss(
+      judged.miss,
+      judged.record,
+      relative(stryker, run.activeMutant.fileName),
+      await misses,
+    )
+  }
+
   return {
+    onMutationTestingPlanReady: ({ mutantPlans }) => {
+      const misses =
+        explain && place !== undefined
+          ? place.store.misses(place.key, place.root)
+          : Promise.resolve(new Map<string, string>())
+      for (const plan of mutantPlans) {
+        // `PlanKind` is not imported: `@stryker-mutator/api/core` reads a file of its own as it loads,
+        // which the bundle does not ship.
+        if (!("runOptions" in plan)) continue
+        planned.set(plan.mutant.id, plan.runOptions)
+        if (explain) {
+          const reason = reasonFor(plan.runOptions, misses)
+          reason.catch(() => undefined)
+          reasons.set(plan.mutant.id, reason)
+        }
+      }
+    },
     onMutantTested: (result) => {
-      if (result.status === "Killed" && (result.statusReason ?? "").startsWith(REUSED)) reused += 1
-      else if (RAN.has(result.status)) ran += 1
+      if (isReused(result)) {
+        if (result.status === "Killed") kills += 1
+        else timeouts += 1
+        return
+      }
+      if (!RAN.has(result.status)) return
+      ranIds.push(result.id)
+      const run = planned.get(result.id)
+      if (result.status !== "Timeout" || place === undefined || run === undefined) return
+      const keeping = judge(place, run, readingHere(place)).then((judged) =>
+        keep(place, run, judged, {
+          status: "Timeout",
+          killedBy: [],
+          failureMessage: result.statusReason ?? "",
+        }),
+      )
+      keeping.catch(() => undefined)
+      kept.push(keeping)
     },
     wrapUp: async () => {
-      const why = reused === 0 ? await whyNone(options, process.cwd()) : undefined
-      const line = `skore: ${plural(reused, "kill", "kills")} reused, ${plural(ran, "mutant", "mutants")} ran`
-      process.stdout.write(`${line}${why === undefined ? "" : ` — no kill reused: ${why}`}\n`)
+      await Promise.all(kept)
+      const why = kills + timeouts === 0 ? await whyNone(options, stryker) : undefined
+      const reused =
+        timeouts === 0
+          ? plural(kills, "kill", "kills")
+          : `${plural(kills, "kill", "kills")} and ${plural(timeouts, "timeout", "timeouts")}`
+      const line = `skore: ${reused} reused, ${plural(ranIds.length, "mutant", "mutants")} ran`
+      const out = [`${line}${why === undefined ? "" : ` — no kill reused: ${why}`}`]
+      if (explain && ranIds.length > 0) {
+        const each = await Promise.all(
+          ranIds.map(async (id) => {
+            const run = planned.get(id)
+            const reason = (await reasons.get(id)) ?? "Stryker planned no run of it"
+            return { name: run === undefined ? `mutant ${id}` : mutantName(run), reason }
+          }),
+        )
+        out.push("Why each mutant ran:")
+        for (const { name, reason } of each.toSorted((a, b) =>
+          a.name.localeCompare(b.name, "en", { numeric: true }),
+        ))
+          out.push(`  ${name} — ${reason}`)
+      }
+      process.stdout.write(`${out.join("\n")}\n`)
     },
   }
 }
@@ -311,8 +496,18 @@ export const strykerValidationSchema = {
           default: [],
         },
         store: {
-          description: "Where that run keeps its records, as its --store names it.",
+          description: "Where that run keeps its records, as its --store names it, from root.",
           type: "string",
+        },
+        root: {
+          description:
+            "The directory that run started in, from the directory Stryker runs in. Default: the same directory.",
+          type: "string",
+        },
+        explain: {
+          description: "Whether the skore reporter says why each mutant that ran was not reused.",
+          type: "boolean",
+          default: false,
         },
       },
     },
