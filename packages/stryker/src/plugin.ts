@@ -14,6 +14,12 @@
 // (a static one, or a run whose dry run gave no coverage), a mutated file changed since the
 // run started, or a record `missOf` refuses (see `kills.ts`).
 //
+// Stryker's dry run, which learns each test's time and coverage with no mutant active, runs
+// only the test files whose kept record does not stand (see `dry-run.ts`); the rest answer
+// from their records. It runs whole, as Stryker would run it, and keeps no record, where the
+// plugin cannot vouch: no label, a `coverageAnalysis` other than `perTest`, a vitest project
+// with `isolate: false`, or a Vitest instance or instrumented file it cannot read.
+//
 // Stryker's main process times a mutant out by ending its worker, so the worker never sees
 // the result: the reporter keeps each timeout, in the main process, from the run options
 // Stryker planned for the mutant. Kills are kept by the worker that saw them.
@@ -39,11 +45,23 @@ import {
 } from "@stryker-mutator/api/plugin"
 import type { Reporter } from "@stryker-mutator/api/report"
 import {
+  type DryRunOptions,
+  type DryRunResult,
+  DryRunStatus,
   type MutantRunOptions,
   type MutantRunResult,
   MutantRunStatus,
   type TestRunner,
 } from "@stryker-mutator/api/test-runner"
+import {
+  decodeDryRun,
+  dryRecordOf,
+  type Held,
+  type Mutated,
+  mergedRun,
+  mutatedOf,
+  stands,
+} from "./dry-run.ts"
 import {
   type Configured,
   decodeKill,
@@ -72,7 +90,7 @@ interface Place {
 }
 
 /** Where the records are for a Stryker run in `stryker`, its own directory. */
-const placeOf = (options: Configured, stryker: string): Place | undefined => {
+export const placeOf = (options: Configured, stryker: string): Place | undefined => {
   const skore = skoreOptionsOf(options)
   if (skore.label === undefined) return undefined
   const root = resolve(stryker, skore.root ?? ".")
@@ -142,33 +160,52 @@ const STARTED_VARIABLE = "SKORE_STRYKER_STARTED"
 process.env[STARTED_VARIABLE] ??= String(Date.now())
 const STARTED = Number(process.env[STARTED_VARIABLE])
 
+/**
+ * The directory Stryker runs in, set as its own process loads its plugins and inherited by
+ * every worker, which runs in a sandbox copy of it.
+ */
+const DIRECTORY_VARIABLE = "SKORE_STRYKER_DIRECTORY"
+process.env[DIRECTORY_VARIABLE] ??= process.cwd()
+const STRYKER = process.env[DIRECTORY_VARIABLE]
+
 /** What one worker reads of the store once: prints and their inputs do not change while Stryker runs. */
 interface Reading {
   /** The prints that hold now, by test file. */
   readonly holding: () => Promise<ReadonlyMap<string, readonly string[]>>
   /** A print's snapshot now, or `undefined` where it is gone or an input changed since the run started. */
   readonly snapshot: (name: string) => Promise<string | undefined>
+  /** The files a print's inputs are, from the skore run's directory, where `snapshot` gives it one. */
+  readonly inputs: (name: string) => Promise<ReadonlySet<string> | undefined>
 }
 
-const readingOf = (place: Place): Reading => {
+export const readingOf = (place: Place): Reading => {
   let held: Promise<ReadonlyMap<string, readonly string[]>> | undefined
-  const snapshots = new Map<string, Promise<string | undefined>>()
+  type Snapshot = { readonly sha: string; readonly paths: readonly string[] } | undefined
+  const snapshots = new Map<string, Promise<Snapshot>>()
+  const snapshotOf = (name: string): Promise<Snapshot> => {
+    const known = snapshots.get(name)
+    if (known !== undefined) return known
+    const made = place.store
+      .snapshot(place.key, name, place.root)
+      .then((s) => (s === undefined || changedSince(s.paths, STARTED) ? undefined : s))
+    snapshots.set(name, made)
+    return made
+  }
   return {
     holding: () => {
       held ??= place.store.holding(place.key, place.root)
       return held
     },
-    snapshot: (name) => {
-      const known = snapshots.get(name)
-      if (known !== undefined) return known
-      const made = place.store
-        .snapshot(place.key, name, place.root)
-        .then((s) => (s === undefined || changedSince(s.paths, STARTED) ? undefined : s.sha))
-      snapshots.set(name, made)
-      return made
+    snapshot: async (name) => (await snapshotOf(name))?.sha,
+    inputs: async (name) => {
+      const paths = (await snapshotOf(name))?.paths
+      return paths === undefined ? undefined : new Set(paths.map((p) => nameFrom(place.root, p)))
     },
   }
 }
+
+/** `path` named from `root`, with `/` between its parts. */
+const nameFrom = (root: string, path: string): string => relative(root, path).split(sep).join("/")
 
 /** The prints of each of `units` that hold now, each with its snapshot. */
 const vouchingFor = async (
@@ -275,20 +312,142 @@ const decide = async (
   }
 }
 
+/** What the plugin reads of the Vitest instance the inner runner made in `init`. */
+interface Listing {
+  /** Whether every vitest project runs each test file in isolation. */
+  readonly isolated: boolean
+  /** Every test file vitest would run, each once. */
+  readonly files: readonly string[]
+}
+
+const fieldOf = (value: unknown, name: string): unknown =>
+  typeof value === "object" && value !== null ? Reflect.get(value, name) : undefined
+
+/** The test files and isolation of `inner`'s Vitest instance, or `undefined` where it has none it can read. */
+const listingOf = async (inner: TestRunner): Promise<Listing | undefined> => {
+  const ctx = fieldOf(inner, "ctx")
+  const projects = fieldOf(ctx, "projects")
+  const glob = fieldOf(ctx, "globTestSpecifications")
+  if (!Array.isArray(projects) || typeof glob !== "function") return undefined
+  const isolated = projects.every(
+    (p: unknown) => fieldOf(fieldOf(p, "config"), "isolate") !== false,
+  )
+  const specs: unknown = await Reflect.apply(glob, ctx, [])
+  if (!Array.isArray(specs)) return undefined
+  const files = specs.map((spec: unknown) => fieldOf(spec, "moduleId"))
+  if (!files.every((f) => typeof f === "string")) return undefined
+  return { isolated, files: [...new Set(files)] }
+}
+
+/** Each mutated file of a dry run, from its sandbox copy, or `undefined` where one cannot be read. */
+const mutatedIn = (files: readonly string[] | undefined, place: Place): Mutated[] | undefined => {
+  if (files === undefined) return undefined
+  try {
+    return files.map((file) =>
+      mutatedOf(
+        nameFrom(place.root, join(STRYKER, relative(process.cwd(), file))),
+        readFileSync(file, "utf8"),
+      ),
+    )
+  } catch {
+    return undefined
+  }
+}
+
+/** The files the inputs of each print `vouching` names are, by print name. */
+const inputsOf = async (
+  vouching: ReadonlyMap<string, Vouching>,
+  reading: Reading,
+): Promise<ReadonlyMap<string, ReadonlySet<string>>> => {
+  const names = new Set<string>()
+  for (const of of vouching.values()) for (const name of of.keys()) names.add(name)
+  const each = await Promise.all(
+    [...names].map(
+      async (name): Promise<[string, ReadonlySet<string> | undefined]> => [
+        name,
+        await reading.inputs(name),
+      ],
+    ),
+  )
+  const known = new Map<string, ReadonlySet<string>>()
+  for (const [name, inputs] of each) if (inputs !== undefined) known.set(name, inputs)
+  return known
+}
+
+/** What a dry run the plugin answered tells the reporter: how many test files it reused, of how many. */
+const DRY_RUN_MARK = "skoreDryRun"
+
+/**
+ * Stryker's dry run, `dry`, with every test file whose record stands answered from it and
+ * the rest run by `inner`, which keeps a record of each that ran and has a print holding.
+ */
+export const dryRunOf = async (
+  inner: TestRunner,
+  dry: DryRunOptions,
+  place: Place,
+  reading: Reading,
+): Promise<DryRunResult> => {
+  const listing = await listingOf(inner)
+  const mutated = listing?.isolated === true ? mutatedIn(dry.files, place) : undefined
+  if (listing === undefined || mutated === undefined || listing.files.length === 0)
+    return inner.dryRun(dry)
+  const wanted = dry.testFiles === undefined ? undefined : new Set(dry.testFiles)
+  const files = listing.files.filter((f) => wanted?.has(f) ?? true)
+  const fileOf = (path: string): string => nameFrom(process.cwd(), path)
+  const units = new Map(files.map((path) => [path, place.unitOf(fileOf(path))]))
+  const vouching = await vouchingFor([...units.values()], reading)
+  const inputs = await inputsOf(vouching, reading)
+  const records = await Promise.all(
+    files.map(async (path) => {
+      const unit = units.get(path) ?? ""
+      const record = decodeDryRun(await place.store.dryRun(place.key, unit))
+      const stood =
+        record !== undefined &&
+        stands(record, vouching.get(unit) ?? new Map(), (p) => inputs.get(p), mutated)
+      return stood ? { record, file: fileOf(path), path } : undefined
+    }),
+  )
+  const held = records.filter((r): r is Held => r !== undefined)
+  const toRun = files.filter((path) => !held.some((h) => h.path === path))
+  const fresh = toRun.length === 0 ? undefined : await inner.dryRun({ ...dry, testFiles: toRun })
+  if (fresh !== undefined && fresh.status !== DryRunStatus.Complete) return fresh
+  const { result, reused } = mergedRun(fresh, held, mutated)
+  const keeping = toRun.map(async (path) => {
+    const file = fileOf(path)
+    const tests = (fresh?.tests ?? []).filter((t) => t.id.startsWith(`${file}#`))
+    const unit = units.get(path) ?? ""
+    const of = vouching.get(unit) ?? new Map<string, string>()
+    const named = new Set<string>()
+    for (const name of of.keys()) for (const input of inputs.get(name) ?? []) named.add(input)
+    const record =
+      tests.length === 0 ? undefined : dryRecordOf(tests, fresh?.mutantCoverage, mutated, of, named)
+    if (record !== undefined) await place.store.keepDryRun(place.key, unit, JSON.stringify(record))
+  })
+  await Promise.all(keeping)
+  const total = new Set(result.tests.map((t) => t.id.slice(0, t.id.indexOf("#")))).size
+  return Object.assign(result, { [DRY_RUN_MARK]: { reused, total } })
+}
+
 const createRunner = (injector: Injector<PluginContext>): TestRunner => {
   const options = injector.resolve(commonTokens.options)
   const refused = refusalOf(options)
   const ready = vitestRunner(injector)
   // `init` awaits it: until then, a failure to load is not yet anyone's to report.
   ready.catch(() => undefined)
-  // Per worker, found from its first mutant.
+  // Per worker, found from its dry run or its first mutant.
   let found: { readonly place: Place; readonly reading: Reading } | undefined
   return {
     capabilities: async () => (await ready).capabilities(),
     init: async () => {
       await (await ready).init?.()
     },
-    dryRun: async (dry) => (await ready).dryRun(dry),
+    dryRun: async (dry) => {
+      const inner = await ready
+      const place = refused === undefined ? placeOf(options, STRYKER) : undefined
+      if (place === undefined) return inner.dryRun(dry)
+      found ??= { place, reading: readingOf(place) }
+      return dryRunOf(inner, dry, place, found.reading)
+    },
     mutantRun: async (run) => {
       const inner = await ready
       if (refused !== undefined) return inner.mutantRun(run)
@@ -361,6 +520,41 @@ const mutantName = (options: MutantRunOptions): string => {
   return `${relative(process.cwd(), mutant.fileName)}:${String(mutant.location.start.line + 1)} ${mutant.replacement}`
 }
 
+/** How much of a dry run was reused: test files answered from records, of every test file in it. */
+interface DryReuse {
+  readonly reused: number
+  readonly total: number
+}
+
+/** What a completed dry run says of its reuse: none, where the plugin did not answer it. */
+const dryReuseOf = (result: DryRunResult): DryReuse | undefined => {
+  if (result.status !== DryRunStatus.Complete) return undefined
+  const mark = fieldOf(result, DRY_RUN_MARK)
+  const reused = fieldOf(mark, "reused")
+  const total = new Set(result.tests.map((t) => t.id.slice(0, t.id.indexOf("#")))).size
+  return { reused: typeof reused === "number" ? reused : 0, total }
+}
+
+/** The reporter's closing line. */
+const closingLine = (
+  kills: number,
+  timeouts: number,
+  ran: number,
+  dry: DryReuse | undefined,
+  why: string | undefined,
+): string => {
+  const reused =
+    timeouts === 0
+      ? plural(kills, "kill", "kills")
+      : `${plural(kills, "kill", "kills")} and ${plural(timeouts, "timeout", "timeouts")}`
+  const dryPart =
+    dry === undefined
+      ? ""
+      : `, dry run reused for ${String(dry.reused)} of ${plural(dry.total, "test file", "test files")}`
+  const line = `skore: ${reused} reused, ${plural(ran, "mutant", "mutants")} ran${dryPart}`
+  return `${line}${why === undefined ? "" : ` — no kill reused: ${why}`}`
+}
+
 const isReused = (result: Readonly<MutantResult>): boolean =>
   (result.status === "Killed" || result.status === "Timeout") &&
   (result.statusReason ?? "").startsWith(REUSED)
@@ -383,6 +577,7 @@ const createReporter = (options: Configured): Reporter => {
   const ranIds: string[] = []
   let kills = 0
   let timeouts = 0
+  let dry: DryReuse | undefined
 
   const reasonFor = async (
     run: MutantRunOptions,
@@ -402,6 +597,9 @@ const createReporter = (options: Configured): Reporter => {
   }
 
   return {
+    onDryRunCompleted: ({ result }) => {
+      dry = dryReuseOf(result)
+    },
     onMutationTestingPlanReady: ({ mutantPlans }) => {
       const misses =
         explain && place !== undefined
@@ -442,12 +640,7 @@ const createReporter = (options: Configured): Reporter => {
     wrapUp: async () => {
       await Promise.all(kept)
       const why = kills + timeouts === 0 ? await whyNone(options, stryker) : undefined
-      const reused =
-        timeouts === 0
-          ? plural(kills, "kill", "kills")
-          : `${plural(kills, "kill", "kills")} and ${plural(timeouts, "timeout", "timeouts")}`
-      const line = `skore: ${reused} reused, ${plural(ranIds.length, "mutant", "mutants")} ran`
-      const out = [`${line}${why === undefined ? "" : ` — no kill reused: ${why}`}`]
+      const out = [closingLine(kills, timeouts, ranIds.length, dry, why)]
       if (explain && ranIds.length > 0) {
         const each = await Promise.all(
           ranIds.map(async (id) => {

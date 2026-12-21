@@ -1,9 +1,10 @@
 // The Stryker plugin, on real Stryker: a project's tests run through skore under a label,
 // then Stryker runs with `"testRunner": "skore"` and that label, and each case reads which
-// mutants the second Stryker run reused and what the `skore` reporter printed.
+// mutants the second Stryker run reused, which test files its dry run ran, how it planned
+// each mutant, and what the `skore` reporter printed.
 
 import { spawnSync } from "node:child_process"
-import { readFileSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 import { ownEnv, project, REPO, skore } from "./support/project.ts"
@@ -38,16 +39,37 @@ export function unused(n) {
 `,
   "test/math.test.js": `import { expect, test } from "vitest"
 import { add, THREE } from "../src/math.js"
-test("add", () => expect(add(1, 2)).toBe(THREE))
+import { ran } from "./ran.js"
+test("add", () => {
+  ran("math")
+  expect(add(1, 2)).toBe(THREE)
+})
 `,
   "test/quad.test.js": `import { expect, test } from "vitest"
 import { quad } from "../src/math.js"
-test("quad", () => expect(quad(1)).toBeGreaterThan(0))
+import { ran } from "./ran.js"
+test("quad", () => {
+  ran("quad")
+  expect(quad(1)).toBeGreaterThan(0)
+})
 `,
   "src/sub.js": "export function sub(a, b) {\n  return a - b\n}\n",
   "test/sub.test.js": `import { expect, test } from "vitest"
 import { sub } from "../src/sub.js"
-test("sub", () => expect(sub(3, 1)).toBe(2))
+import { ran } from "./ran.js"
+test("sub", () => {
+  ran("sub")
+  expect(sub(3, 1)).toBe(2)
+})
+`,
+  // Notes a test in the file `DRY_LOG` names where Stryker runs it in its dry run, which
+  // sets no hit count. skore's own run sets no `DRY_LOG`, so it writes nothing there.
+  "test/ran.js": `import { appendFileSync } from "node:fs"
+export const ran = (name) => {
+  const log = process.env.DRY_LOG
+  const stryker = globalThis.__stryker__
+  if (log && stryker && stryker.hitCount === undefined) appendFileSync(log, \`\${name}\\n\`)
+}
 `,
   "notes.txt": "Nothing a test reads.\n",
 }
@@ -76,7 +98,15 @@ interface Mutated {
   /** The lines the reporter printed after it. */
   readonly explained: readonly string[]
   readonly outcomes: Outcomes
+  /** The tests its dry run ran, by the name each passes to `ran`, sorted. */
+  readonly dry: readonly string[]
+  readonly planned: Planned
 }
+
+/** How Stryker planned each mutant: the tests it named as covering it, and whether it was static. */
+type Planned = Readonly<
+  Record<string, { readonly coveredBy: readonly string[]; readonly static: boolean }>
+>
 
 const field = (value: unknown, name: string): unknown =>
   typeof value === "object" && value !== null ? Reflect.get(value, name) : undefined
@@ -101,15 +131,72 @@ const outcomesIn = (dir: string): Outcomes => {
   return outcomes
 }
 
+/** Each mutant of the report in `dir`, as Stryker planned it, its tests named by file and name. */
+const plannedIn = (dir: string): Planned => {
+  const report: unknown = JSON.parse(readFileSync(join(dir, "report.json"), "utf8"))
+  const names = new Map<string, string>()
+  for (const [file, of] of Object.entries(field(report, "testFiles") ?? {})) {
+    const each = field(of, "tests")
+    for (const t of Array.isArray(each) ? each : [])
+      names.set(String(field(t, "id")), `${file}#${String(field(t, "name"))}`)
+  }
+  const planned: Record<string, { coveredBy: readonly string[]; static: boolean }> = {}
+  for (const [file, of] of Object.entries(field(report, "files") ?? {})) {
+    const mutants = field(of, "mutants")
+    for (const m of Array.isArray(mutants) ? mutants : []) {
+      const line = String(field(field(field(m, "location"), "start"), "line"))
+      const covered = field(m, "coveredBy")
+      planned[`${file}:${line} ${String(field(m, "replacement"))}`] = {
+        coveredBy: (Array.isArray(covered) ? covered : [])
+          .map((id) => names.get(String(id)) ?? String(id))
+          .toSorted(),
+        static: field(m, "static") === true,
+      }
+    }
+  }
+  return planned
+}
+
+/** Stryker run once in `dir` with `"testRunner": "vitest"` and no skore plugin, and how it planned each mutant. */
+const unplugged = (dir: string): Planned => {
+  const path = join(dir, "stryker.config.json")
+  const mine = readFileSync(path, "utf8")
+  const value: unknown = JSON.parse(mine)
+  writeFileSync(
+    path,
+    JSON.stringify({
+      ...(typeof value === "object" ? value : {}),
+      testRunner: "vitest",
+      plugins: ["@stryker-mutator/vitest-runner"],
+      reporters: ["json"],
+      skore: undefined,
+    }),
+  )
+  try {
+    stryker(dir)
+    return plannedIn(dir)
+  } finally {
+    writeFileSync(path, mine)
+  }
+}
+
 /** Stryker run in `dir` as the project's own, and what it reported. */
 const stryker = (dir: string): Mutated => {
+  const log = `${dir}.dry.log`
+  rmSync(log, { force: true })
   const ran = spawnSync(process.execPath, [STRYKER, "run"], {
     cwd: dir,
     encoding: "utf8",
-    env: ownEnv(),
+    env: { ...ownEnv(), DRY_LOG: log },
   })
   if (ran.status !== 0)
     throw new Error(`stryker exited ${String(ran.status)}:\n${ran.stdout}${ran.stderr}`)
+  const dry = existsSync(log)
+    ? readFileSync(log, "utf8")
+        .split("\n")
+        .filter((l) => l !== "")
+        .toSorted()
+    : []
   const lines = ran.stdout.split("\n")
   const at = lines.findIndex((l) => l.startsWith("skore: "))
   const line = lines[at] ?? ran.stdout
@@ -117,7 +204,7 @@ const stryker = (dir: string): Mutated => {
   const end = rest.findIndex((l, i) => i > 0 && !l.startsWith("  "))
   const explained =
     rest[0] === "Why each mutant ran:" ? rest.slice(0, end < 0 ? undefined : end) : []
-  return { line, explained, outcomes: outcomesIn(dir) }
+  return { line, explained, outcomes: outcomesIn(dir), dry, planned: plannedIn(dir) }
 }
 
 const tests = (dir: string): void => {
@@ -173,15 +260,84 @@ const pickTrue = (o: Outcomes): string | undefined =>
   Object.entries(o).find(([k]) => k.startsWith("src/pick.js:") && k.endsWith(" true"))?.[1]
 
 describe("skore's Stryker plugin", () => {
-  it("reuses every kill on a second run with nothing changed", { timeout: 180_000 }, () => {
-    const { dir, first } = mutated()
-    expect(first.outcomes).toEqual(FIRST)
-    expect(first.line).toBe("skore: 0 kills reused, 8 mutants ran")
+  it(
+    "reuses every kill and every test file's dry run on a second run with nothing changed",
+    { timeout: 180_000 },
+    () => {
+      const { dir, first } = mutated()
+      expect(first.outcomes).toEqual(FIRST)
+      expect(first.dry).toEqual(["math", "quad", "sub"])
+      expect(first.line).toBe(
+        "skore: 0 kills reused, 8 mutants ran, dry run reused for 0 of 3 test files",
+      )
 
-    const second = stryker(dir)
-    expect(second.outcomes).toEqual(REUSED_ALL)
-    expect(second.line).toBe("skore: 6 kills reused, 2 mutants ran")
-  })
+      const second = stryker(dir)
+      expect(second.outcomes).toEqual(REUSED_ALL)
+      expect(second.dry).toEqual([])
+      expect(second.line).toBe(
+        "skore: 6 kills reused, 2 mutants ran, dry run reused for 3 of 3 test files",
+      )
+      // Every mutant planned with the covering tests, and as static, as a full dry run has it.
+      expect(second.planned).toEqual(first.planned)
+      expect(second.planned).toEqual(unplugged(dir))
+    },
+  )
+
+  it(
+    "runs in the dry run only the test files an edit broke, and renames kept coverage past a mutant added before it",
+    { timeout: 180_000 },
+    () => {
+      const { dir } = mutated()
+      // `helper.js` comes first in Stryker's ids: its new mutants renumber every later one.
+      edit(dir, "src/helper.js", "return n * 2", "return n * 2 + 0")
+      tests(dir)
+      const after = stryker(dir)
+      expect(after.dry).toEqual(["math", "quad"])
+      expect(after.line).toMatch(/, dry run reused for 1 of 3 test files$/u)
+      expect(after.planned["src/sub.js:2 a + b"]).toEqual({
+        coveredBy: ["test/sub.test.js#sub"],
+        static: false,
+      })
+      expect(after.planned).toEqual(unplugged(dir))
+    },
+  )
+
+  it(
+    "runs a test file added since the last skore run in the dry run, and plans its coverage",
+    { timeout: 180_000 },
+    () => {
+      const { dir } = mutated()
+      writeFileSync(
+        join(dir, "test/again.test.js"),
+        `import { expect, test } from "vitest"\nimport { sub } from "../src/sub.js"\nimport { ran } from "./ran.js"\ntest("again", () => {\n  ran("again")\n  expect(sub(5, 1)).toBe(4)\n})\n`,
+      )
+      const after = stryker(dir)
+      expect(after.dry).toEqual(["again"])
+      expect(after.line).toMatch(/, dry run reused for 3 of 4 test files$/u)
+      expect(after.planned["src/sub.js:2 a + b"]).toEqual({
+        coveredBy: ["test/again.test.js#again", "test/sub.test.js#sub"],
+        static: false,
+      })
+      expect(after.planned).toEqual(unplugged(dir))
+    },
+  )
+
+  it(
+    "runs the whole dry run and keeps no record of it under isolate: false",
+    { timeout: 180_000 },
+    () => {
+      const { dir, first } = mutated({
+        ...FILES,
+        "vitest.config.js": `export default { test: { include: ["test/**/*.test.js"], isolate: false } }\n`,
+      })
+      expect(first.dry).toEqual(["math", "quad", "sub"])
+      const second = stryker(dir)
+      expect(second.dry).toEqual(["math", "quad", "sub"])
+      expect(second.line).toMatch(/, dry run reused for 0 of 3 test files$/u)
+      expect(existsSync(join(dir, ".store", "dry-runs"))).toBe(false)
+      expect(existsSync(join(dir, ".store", "kills"))).toBe(true)
+    },
+  )
 
   it(
     "reruns every mutant a test reaches once a helper it loads changes",
@@ -199,7 +355,9 @@ describe("skore's Stryker plugin", () => {
         "src/sub.js:1 {}": "reused",
         "src/sub.js:2 a + b": "reused",
       })
-      expect(after.line).toBe("skore: 2 kills reused, 6 mutants ran")
+      expect(after.line).toBe(
+        "skore: 2 kills reused, 6 mutants ran, dry run reused for 1 of 3 test files",
+      )
     },
   )
 
@@ -213,7 +371,9 @@ describe("skore's Stryker plugin", () => {
       tests(dir)
       const elsewhere = stryker(dir)
       expect(elsewhere.outcomes).toEqual(REUSED_ALL)
-      expect(elsewhere.line).toBe("skore: 6 kills reused, 2 mutants ran")
+      expect(elsewhere.line).toBe(
+        "skore: 6 kills reused, 2 mutants ran, dry run reused for 3 of 3 test files",
+      )
 
       // A comment: no function changes, yet every mutant of `math.js`, and every mutant a
       // test that loads it reaches, runs again.
@@ -225,7 +385,9 @@ describe("skore's Stryker plugin", () => {
         "src/sub.js:1 {}": "reused",
         "src/sub.js:2 a + b": "reused",
       })
-      expect(commented.line).toBe("skore: 2 kills reused, 6 mutants ran")
+      expect(commented.line).toBe(
+        "skore: 2 kills reused, 6 mutants ran, dry run reused for 1 of 3 test files",
+      )
 
       // A new file and its test: its mutants are new, and run; every other kill is reused.
       writeFileSync(
@@ -243,7 +405,9 @@ describe("skore's Stryker plugin", () => {
         "src/triple.js:1 {}": "Killed",
         "src/triple.js:2 n / 3": "Killed",
       })
-      expect(added.line).toBe("skore: 6 kills reused, 4 mutants ran")
+      expect(added.line).toBe(
+        "skore: 6 kills reused, 4 mutants ran, dry run reused for 3 of 4 test files",
+      )
     },
   )
 
@@ -354,7 +518,9 @@ test("calls", () => {
       tests(dir)
       const after = stryker(dir)
       expect(after.outcomes).toEqual(REUSED_ALL)
-      expect(after.line).toBe("skore: 6 kills reused, 2 mutants ran")
+      expect(after.line).toBe(
+        "skore: 6 kills reused, 2 mutants ran, dry run reused for 3 of 4 test files",
+      )
       // Without `skore.explain`, the closing line is all the reporter prints.
       expect(after.explained).toEqual([])
     },
@@ -399,14 +565,18 @@ test("count", () => expect(count(3)).toBe(3))
         "src/count.js:3 {}": "reused Timeout",
         "src/count.js:4 i--": "reused Timeout",
       })
-      expect(second.line).toBe("skore: 4 kills and 2 timeouts reused, 0 mutants ran")
+      expect(second.line).toBe(
+        "skore: 4 kills and 2 timeouts reused, 0 mutants ran, dry run reused for 1 of 1 test file",
+      )
 
       // The covering test file's own text is an input of its print.
       edit(dir, "test/count.test.js", "count(3)).toBe(3)", "count(4)).toBe(4)")
       tests(dir)
       const changed = stryker(dir)
       expect(changed.outcomes).toEqual(COUNTED)
-      expect(changed.line).toBe("skore: 0 kills reused, 6 mutants ran")
+      expect(changed.line).toBe(
+        "skore: 0 kills reused, 6 mutants ran, dry run reused for 0 of 1 test file",
+      )
     },
   )
 
@@ -422,6 +592,7 @@ test("count", () => expect(count(3)).toBe(3))
           "packages/sub/vitest.config.js": FILES["vitest.config.js"] ?? "",
           "packages/sub/src/sub.js": FILES["src/sub.js"] ?? "",
           "packages/sub/test/sub.test.js": FILES["test/sub.test.js"] ?? "",
+          "packages/sub/test/ran.js": FILES["test/ran.js"] ?? "",
         },
         true,
       )
@@ -432,17 +603,21 @@ test("count", () => expect(count(3)).toBe(3))
       config(sub, { label: LABEL, store: "../../.store" })
       stryker(sub)
       expect(stryker(sub).line).toBe(
-        'skore: 0 kills reused, 2 mutants ran — no kill reused: no print under the skore.label "unit" holds',
+        'skore: 0 kills reused, 2 mutants ran, dry run reused for 0 of 1 test file — no kill reused: no print under the skore.label "unit" holds',
       )
 
       config(sub, { label: LABEL, store: ".store", root: "../.." })
-      expect(stryker(sub).line).toBe("skore: 0 kills reused, 2 mutants ran")
+      expect(stryker(sub).line).toBe(
+        "skore: 0 kills reused, 2 mutants ran, dry run reused for 0 of 1 test file",
+      )
       const again = stryker(sub)
       expect(again.outcomes).toEqual({
         "src/sub.js:1 {}": "reused",
         "src/sub.js:2 a + b": "reused",
       })
-      expect(again.line).toBe("skore: 2 kills reused, 0 mutants ran")
+      expect(again.line).toBe(
+        "skore: 2 kills reused, 0 mutants ran, dry run reused for 1 of 1 test file",
+      )
     },
   )
 
@@ -456,17 +631,17 @@ test("count", () => expect(count(3)).toBe(3))
 
     config(dir, undefined)
     expect(twice()).toBe(
-      "skore: 0 kills reused, 8 mutants ran — no kill reused: the Stryker config names no skore.label",
+      "skore: 0 kills reused, 8 mutants ran, dry run reused for 0 of 3 test files — no kill reused: the Stryker config names no skore.label",
     )
 
     config(dir, { label: LABEL, store: ".store" }, { coverageAnalysis: "all" })
     expect(twice()).toBe(
-      'skore: 0 kills reused, 8 mutants ran — no kill reused: coverageAnalysis is "all", not "perTest"',
+      'skore: 0 kills reused, 8 mutants ran, dry run reused for 0 of 3 test files — no kill reused: coverageAnalysis is "all", not "perTest"',
     )
 
     config(dir, { label: "elsewhere", store: ".store" })
     expect(twice()).toBe(
-      'skore: 0 kills reused, 8 mutants ran — no kill reused: no print under the skore.label "elsewhere" holds',
+      'skore: 0 kills reused, 8 mutants ran, dry run reused for 0 of 3 test files — no kill reused: no print under the skore.label "elsewhere" holds',
     )
   })
 })

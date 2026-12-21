@@ -5,8 +5,9 @@
 // inputs were recorded from, by sha, which a later checkout is diffed against. A copy of
 // `prints/` laid out the same way is what `packed` hands out and `adopt` takes in.
 //
-// Passes, unit files and kill records are never pruned: a pass is an empty file, a unit
-// file is the lines its run wrote, a kill record is a few names, and a key nothing will ask
+// Passes, unit files, kill records and dry-run records are never pruned: a pass is an empty
+// file, a unit file is the lines its run wrote, a kill or dry-run record is a few names and
+// numbers, and a key nothing will ask
 // for again costs one directory entry. Prints are, because every worktree shares them.
 //
 // **Each writer of units has a file of its own**, which nothing writes once that writer is
@@ -24,7 +25,9 @@
 // **A kill record is kept under `kills/<print key>/`**, one file per mutant: what the Stryker
 // plugin stores for a mutant a test killed, naming the prints its covering test files had
 // then. It shares the prints' key, since it is only as good as they are, and is replaced
-// whole when the same mutant is killed again.
+// whole when the same mutant is killed again. **A dry-run record is kept under
+// `dry-runs/<print key>/`** the same way, one file per test file: what the Stryker plugin
+// stores of that file's part of Stryker's dry run, replaced whole each time the file runs in one.
 
 import { spawnSync } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
@@ -101,6 +104,10 @@ export interface Store {
   readonly kill: (key: string, mutant: string) => Promise<string | undefined>
   /** Keep `record` as `mutant`'s kill record under a print key, in place of any before it. */
   readonly keepKill: (key: string, mutant: string, record: string) => Promise<void>
+  /** The dry-run record kept under a print key for the test file `unit`, read as it is called. */
+  readonly dryRun: (key: string, unit: string) => Promise<string | undefined>
+  /** Keep `record` as `unit`'s dry-run record under a print key, in place of any before it. */
+  readonly keepDryRun: (key: string, unit: string, record: string) => Promise<void>
   /**
    * Why each unit under a print key that has prints holds none in the checkout at `cwd`:
    * the first input of its most recently used print that no longer agrees.
@@ -668,6 +675,16 @@ const textNow = (path: string): string | undefined => {
   }
 }
 
+/** Write `record` as `<name>.json` in `dir`, in place of any before it. */
+const replaceWhole = async (dir: string, name: string, record: string): Promise<void> => {
+  await mkdir(dir, { recursive: true })
+  // Written aside and renamed, so a worker reading it never sees half a record.
+  const path = join(dir, `${name}.json`)
+  const aside = `${path}.${randomUUID()}`
+  await writeFile(aside, record)
+  await rename(aside, path)
+}
+
 /** The store kept under `dir`, made on first write. */
 export const openStore = (dir: string, machine: Machine = THIS_MACHINE): Store => {
   const passes = join(dir, "passes")
@@ -680,6 +697,7 @@ export const openStore = (dir: string, machine: Machine = THIS_MACHINE): Store =
   }
   const places: Places = { prints: join(dir, "prints"), texts: join(dir, "prints", "texts") }
   const kills = join(dir, "kills")
+  const dryRuns = join(dir, "dry-runs")
   const holdingIn = async (
     key: string,
     cwd: string,
@@ -727,14 +745,9 @@ export const openStore = (dir: string, machine: Machine = THIS_MACHINE): Store =
       return { sha: sha(JSON.stringify([facts, print.assumes ?? []])), paths }
     },
     kill: (key, mutant) => Promise.resolve(textNow(join(kills, key, `${sha(mutant)}.json`))),
-    keepKill: async (key, mutant, record) => {
-      await mkdir(join(kills, key), { recursive: true })
-      // Written aside and renamed, so a worker reading it never sees half a record.
-      const path = join(kills, key, `${sha(mutant)}.json`)
-      const aside = `${path}.${randomUUID()}`
-      await writeFile(aside, record)
-      await rename(aside, path)
-    },
+    keepKill: (key, mutant, record) => replaceWhole(join(kills, key), sha(mutant), record),
+    dryRun: (key, unit) => Promise.resolve(textNow(join(dryRuns, key, `${sha(unit)}.json`))),
+    keepDryRun: (key, unit, record) => replaceWhole(join(dryRuns, key), sha(unit), record),
     misses: async (key, cwd) => {
       const at = join(places.prints, key)
       const names = (await readdir(at).catch(() => [])).filter((n) => n.endsWith(".json"))

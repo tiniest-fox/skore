@@ -330,6 +330,8 @@ Run Stryker again without running the mutants your tests already killed, or wait
 
 The Stryker plugin wraps Stryker's vitest runner. It reuses a killed mutant's result while every test file that killed it still reaches it, by Stryker's per-test coverage, and every module and file each of those killers loaded is byte for byte what it was at the kill. Other covering test files may come and go: only a killer vouches, so a test file that asserts nothing cannot carry forward a kill another file made. A timeout, and a kill no covering test file made, are reused only while the covering test files are exactly the ones they were, each with its inputs unchanged. Any edit to a mutated file, a comment included, reruns every mutant in it. Survivors, uncovered mutants, static mutants and new mutants always run.
 
+Before it tests any mutant, Stryker runs every test once with no mutant active, its dry run, to learn each test's time and the mutants it reaches. The plugin runs in it only the test files whose kept part does not stand, and answers for the rest from the store. A test file's part stands while one of its prints holds with every input byte for byte as it was when the part was kept, and each mutated file that print names, or that the file's tests reach, is instrumented as it was. An edit to one file renumbers Stryker's mutants in every file after it, so a kept part names each mutant by its file and its place in it. A test file added since the last skore run has no print, so it runs.
+
 It reads the prints that the project's own skore vitest run keeps. Run that first, under the label that the Stryker config names:
 
     $ skore --label unit -- vitest run
@@ -345,20 +347,21 @@ In stryker.config.json:
       "skore": { "label": "unit" }
     }
 
-- skore.label is the label of the skore vitest run. Without it, every mutant runs.
+- skore.label is the label of the skore vitest run. Without it, every mutant and the whole dry run run.
 - skore.seal lists the tools that run's `--seal` names, and skore.store is its `--store`, from skore.root. Each must match, or no print is found.
 - skore.root is the directory that skore run started in, from the directory Stryker runs in; by default, the same one. skore names test files from the directory its run starts in, so a run started at a workspace's root matches no test file of a Stryker run in one of its packages until skore.root names it: "root": "../.." in packages/domain.
 - skore.explain, set to true, has the skore reporter say why each mutant that ran was not reused.
-- A coverageAnalysis other than perTest runs every mutant.
-- Kills and timeouts are kept in the store, beside the prints, so every worktree shares them. Stryker's main process times a mutant out by ending its worker, so the skore reporter keeps each timeout: list it to have timeouts reused.
-- Under vitest's isolate: false, per-test coverage shifts with the order the test files run in, since a file can reach a mutant only because a file before it in the same worker loaded the module. Adding a test file can reorder the files after it. A kill survives that while its killers still reach the mutant; a timeout runs again.
+- A coverageAnalysis other than perTest runs every mutant and the whole dry run.
+- Kills, timeouts and each test file's part of the dry run are kept in the store, beside the prints, so every worktree shares them. Stryker's main process times a mutant out by ending its worker, so the skore reporter keeps each timeout: list it to have timeouts reused.
+- Under vitest's isolate: false, per-test coverage shifts with the order the test files run in, since a file can reach a mutant only because a file before it in the same worker loaded the module. Adding a test file can reorder the files after it. A kill survives that while its killers still reach the mutant; a timeout runs again. The dry run runs whole, and nothing of it is kept; so does the dry run of a project whose Vitest instance or instrumented files the plugin cannot read.
+- Stryker's static coverage, the mutants a module reaches as it loads, is not split by test file: each kept part holds the static coverage of its whole run, and the plugin takes the union. A stale entry has Stryker run a mutant as static, against every test, where it would otherwise have been left as uncovered.
 - Stryker's own --incremental settles results before the plugin sees them, so the plugin cannot vouch for those.
 
-The skore reporter prints one line at the end of the run, names timeouts where it reused any, and says why where nothing could be reused:
+The skore reporter prints one line at the end of the run, names timeouts where it reused any, says how many test files' part of the dry run it reused, and says why where no kill could be reused:
 
-    skore: <N> kills reused, <M> mutants ran
-    skore: <N> kills and <T> timeouts reused, <M> mutants ran
-    skore: 0 kills reused, <M> mutants ran — no kill reused: the Stryker config names no skore.label
+    skore: <N> kills reused, <M> mutants ran, dry run reused for <R> of <F> test files
+    skore: <N> kills and <T> timeouts reused, <M> mutants ran, dry run reused for <R> of <F> test files
+    skore: 0 kills reused, <M> mutants ran, dry run reused for 0 of <F> test files — no kill reused: the Stryker config names no skore.label
 
 With skore.explain, it then names each mutant that ran and why its result was not reused, from the store as it stood before the first mutant ran:
 
