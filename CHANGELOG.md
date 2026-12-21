@@ -3,23 +3,23 @@
 What changed in each version of `@tiniestfox/skore`, newest first. `README.md` says how
 each part works today.
 
-## Unreleased
+## 0.4.0 — 2026-12-21
 
 The Stryker plugin reuses more of a mutation run's results, and says why it reran the rest.
 
 - **`skore.root`** names the directory the skore vitest run started in, from the directory
   Stryker runs in. With it, a mutation run in a workspace package reads the prints of a skore
-  run started at the workspace's root. Without it, the plugin behaves as before.
+  run started at the workspace's root. Without it, the plugin behaves as before. (#12)
 - **A kill is reused while its killers hold.** Each test file that killed the mutant must
   still cover it, with a print whose inputs are unchanged since the kill. Other covering test
   files may come and go, so a kill survives the shifts in per-test coverage that file order
   causes under vitest's `isolate: false`. A kill whose killing tests are in no covering test
-  file still needs the exact match of 0.3.0.
+  file still needs the exact match of 0.3.0. (#12)
 - **Timeouts are reused** under the exact match, where the `skore` reporter is listed in
   `reporters`. The reporter keeps each timeout. The closing line counts reused timeouts:
-  `skore: 6 kills and 1 timeout reused, 2 mutants ran`.
+  `skore: 6 kills and 1 timeout reused, 2 mutants ran`. (#12)
 - **`skore.explain`** set to `true` has the `skore` reporter name each mutant that ran, and
-  why its result was not reused.
+  why its result was not reused. (#12)
 - **Stryker's dry run is reused per test file.** The dry run runs only the test files whose
   kept part does not stand, and answers for the rest from the store. A part stands while a
   print of its test file holds with every input as it was, and the mutated files it depends
@@ -28,7 +28,7 @@ The Stryker plugin reuses more of a mutation run's results, and says why it rera
   overhead its file did not spend, so no mutant's time limit is shorter than a whole dry run
   would make it. Under vitest's `isolate: false` the dry run runs whole, as before. The closing
   line counts the reuse: `skore: 6 kills reused, 2 mutants ran, dry run reused for 3 of 4 test
-files`.
+files`. (#13)
 
 Kill records kept by 0.3.0 are read as kills, so an upgrade keeps them.
 
