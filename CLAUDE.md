@@ -50,7 +50,9 @@ made under a looser rule must never be read by a stricter one. Leaving out a fil
 skore's own does not count.
 
 **Changing how a label is built (`packages/cli/src/label.ts`) discards every record kept
-under the old labels.** Say so in the change.
+under the old labels.** Say so in the change. So does renaming a ref of the shared store, or
+changing what its tree holds (`packages/core/src/sync.ts`), for every machine that syncs
+with a remote: a ref under an old name is never read again, and nothing removes it.
 
 **`site/` is not a package.** It is the one-page site at `https://skore.tiniestfox.com`:
 plain HTML and CSS, outside the pnpm workspace, so `pnpm verify` checks only its formatting.

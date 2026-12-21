@@ -3,7 +3,8 @@
 // naming the tree it last passed on there, and up to `PRINTS_PER_UNIT` prints per unit under
 // `prints/<key>/`, beside `prints/texts/` — the source texts a print's `Code` and `Barrel`
 // inputs were recorded from, by sha, which a later checkout is diffed against. A copy of
-// `prints/` laid out the same way is what `packed` hands out and `adopt` takes in.
+// one print key's records laid out the same way — its prints and their texts, its kill
+// records and its dry-run records — is what `packed` hands out and `adopt` takes in.
 //
 // Passes, unit files, kill records and dry-run records are never pruned: a pass is an empty
 // file, a unit file is the lines its run wrote, a kill or dry-run record is a few names and
@@ -21,6 +22,10 @@
 // print goes first once it has more than `PRINTS_PER_UNIT`, and a print is used when it is
 // written, adopted or skipped on: its modified time is that use. A text goes when the
 // print evicted last naming it does.
+//
+// **A print made on a skeptical machine says so** (see `Mark`), and a skeptical machine
+// skips only on such a print. A kill or dry-run record needs no mark: it vouches only
+// through prints that hold, which a skeptical machine has already narrowed to its own.
 //
 // **A kill record is kept under `kills/<print key>/`**, one file per mutant: what the Stryker
 // plugin stores for a mutant a test killed, naming the prints its covering test files had
@@ -45,17 +50,17 @@ import {
 } from "node:fs/promises"
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path"
 import { lastTreeKey } from "./keys.ts"
-import { type Machine, THIS_MACHINE } from "./machine.ts"
+import { type Machine, markOf, THIS_MACHINE } from "./machine.ts"
 import { barrelGrows } from "./recording/barrel.ts"
 import { confined } from "./recording/confined.ts"
 import { decodePrint, decodeRecording, decodeRunnerRecording, parsed } from "./recording/decode.ts"
 import { factValueWith } from "./recording/facts.ts"
 import { joined, type Printed, printOf } from "./recording/print.ts"
 import { acceptedOn } from "./recording/trust.ts"
-import type { Assumption, Facet, Print, RunnerRecording, UnitRecording } from "./recording/types.ts"
+import type { Facet, Mark, Print, RunnerRecording, UnitRecording } from "./recording/types.ts"
 import { commonDir } from "./tree.ts"
 
-/** One file of a packed copy of the prints: its name inside `prints/`, and where it is now. */
+/** One file of a packed copy of a print key's records: its path inside the store, and where it is now. */
 export interface PackedFile {
   readonly name: string
   readonly path: string
@@ -123,10 +128,19 @@ export interface Store {
     recording: string,
     units: readonly string[],
   ) => Promise<ReadonlyMap<string, string>>
-  /** Every file of the prints under `key` — of `units` alone, where given — and the texts they name. */
-  readonly packed: (key: string, units?: readonly string[]) => Promise<readonly PackedFile[]>
-  /** Copy the prints under `key` in the prints directory `from` over this store's own. */
-  readonly adopt: (key: string, from: string) => Promise<readonly string[]>
+  /**
+   * Every file of the records under the print key `key`: its prints — those with the mark
+   * `made` alone, where given — the texts they name, and its kill and dry-run records.
+   */
+  readonly packed: (key: string, made?: Mark) => Promise<readonly PackedFile[]>
+  /**
+   * Copy the records under the print key `key` in the store laid out at `from` over this
+   * store's own — its prints with the mark `made` alone, where given — and answer the units
+   * whose prints came with them. A print keeps the later of its two last uses, here and there.
+   */
+  readonly adopt: (key: string, from: string, made?: Mark) => Promise<readonly string[]>
+  /** Drop every unit's least recently used prints under `key` past `PRINTS_PER_UNIT`. */
+  readonly trim: (key: string) => Promise<void>
 }
 
 const sha = (bytes: string | Buffer): string => createHash("sha256").update(bytes).digest("hex")
@@ -255,17 +269,20 @@ const missOf = (input: Print["inputs"][number], cwd: string, reading: Reading): 
 }
 
 /**
- * Why `print` does not hold in the checkout at `cwd` on a machine accepting `accepts`, or
- * `undefined` where it does: the first input that no longer agrees, or the assumption the
- * machine does not accept.
+ * Why `print` does not hold in the checkout at `cwd` on a machine that `trusts` or not, or
+ * `undefined` where it does: the mark or the assumption the machine does not accept, or the
+ * first input that no longer agrees.
  */
 const whyNot = (
   print: Print,
   cwd: string,
   texts: string,
   reading: Reading,
-  accepts: readonly Assumption[],
+  trusts: boolean,
 ): string | undefined => {
+  if (!trusts && print.made !== "skeptical")
+    return "it was made on a machine without CI set, which a machine with CI set does not accept"
+  const accepts = acceptedOn(trusts)
   const refused = (print.assumes ?? []).find((a) => !accepts.includes(a))
   if (refused !== undefined)
     return `it leans on the ${refused} assumption, which a machine with CI set does not accept`
@@ -462,13 +479,12 @@ const printName = (print: Print): string =>
 const textsOf = (print: Print): readonly string[] =>
   print.inputs.flatMap((input) => (input._tag === "Exact" ? [] : [input.sha]))
 
-/** The prints of `unit` under `at` past the `PRINTS_PER_UNIT` most recently used. */
+/** The prints under `at` whose names start with `prefix` past the `PRINTS_PER_UNIT` most recently used. */
 const leastUsed = async (
   at: string,
   names: readonly string[],
-  unit: string,
+  prefix: string,
 ): Promise<readonly string[]> => {
-  const prefix = unitPrefix(unit)
   const own = names.filter((n) => n.startsWith(prefix) && n.endsWith(".json"))
   if (own.length <= PRINTS_PER_UNIT) return []
   const used = await Promise.all(
@@ -545,6 +561,7 @@ const keepPrints = async (
   key: string,
   cwd: string,
   recorded: Recorded,
+  made: Mark,
 ): Promise<ReadonlyMap<string, string>> => {
   const unprinted = new Map(recorded.missing)
   const at = join(places.prints, key)
@@ -557,29 +574,57 @@ const keepPrints = async (
     async ({ print, texts }) => {
       await Promise.all([
         ...[...texts].map(([s, t]) => writeFile(join(places.texts, s), t)),
-        writeFile(join(at, printName(print)), JSON.stringify(print)),
+        writeFile(
+          join(at, printName(print)),
+          JSON.stringify(made === "skeptical" ? { ...print, made } : print),
+        ),
       ])
       kept.add(print.unit)
     },
     (unit, reason) => unprinted.set(unit, reason),
   )
-  const names = await readdir(at)
-  const dropped = (await Promise.all([...kept].map((u) => leastUsed(at, names, u)))).flat()
+  await dropPast(places, key, [...kept].map(unitPrefix))
+  return unprinted
+}
+
+/**
+ * Drop the prints under `key` past the `PRINTS_PER_UNIT` most recently used of each unit
+ * whose prints' names start with one of `prefixes`, and every text no print left names.
+ */
+const dropPast = async (
+  places: Places,
+  key: string,
+  prefixes: readonly string[],
+): Promise<void> => {
+  const at = join(places.prints, key)
+  const names = await readdir(at).catch(() => [])
+  const dropped = (await Promise.all(prefixes.map((p) => leastUsed(at, names, p)))).flat()
   const orphans = await textsNamedBy(dropped.map((name) => join(at, name)))
   await Promise.all(dropped.map((name) => rm(join(at, name), { force: true })))
-  if (orphans.size === 0) return unprinted
+  if (orphans.size === 0) return
   const named = await namedTexts(places.prints)
   await Promise.all(
     [...orphans]
       .filter((s) => !named.has(s))
       .map((s) => rm(join(places.texts, s), { force: true })),
   )
-  return unprinted
 }
 
-/** Whether a machine accepting `accepts` may skip on `print`: it leans on nothing else. */
-const accepted = (print: Print, accepts: readonly Assumption[]): boolean =>
-  (print.assumes ?? []).every((a) => accepts.includes(a))
+/** The prefix of the name of every print of each unit under `at`. */
+const prefixesIn = async (at: string): Promise<readonly string[]> => {
+  const names = (await readdir(at).catch(() => [])).filter((n) => n.endsWith(".json"))
+  return [...new Set(names.map((n) => `${n.slice(0, n.indexOf("."))}.`))]
+}
+
+/**
+ * Whether a machine that `trusts` or not may skip on `print`: it leans on nothing the
+ * machine does not accept, and on a skeptical machine, a skeptical machine made it.
+ */
+const accepted = (print: Print, trusts: boolean): boolean => {
+  if (!trusts && print.made !== "skeptical") return false
+  const accepts = acceptedOn(trusts)
+  return (print.assumes ?? []).every((a) => accepts.includes(a))
+}
 
 /** A print that holds: the file it is kept in, and its unit. */
 interface Kept {
@@ -587,15 +632,15 @@ interface Kept {
   readonly unit: string
 }
 
-/** The prints in `paths` that lean on nothing outside `accepts` and that `held` holds. */
+/** The prints in `paths` a machine that `trusts` or not accepts, and that `held` holds. */
 const heldAmong = async (
   paths: readonly string[],
-  accepts: readonly Assumption[],
+  trusts: boolean,
   held: (print: Print) => boolean,
 ): Promise<readonly Kept[]> => {
   const kept: Kept[] = []
   await eachPrint(paths, (print, at) => {
-    if (accepted(print, accepts) && held(print))
+    if (accepted(print, trusts) && held(print))
       kept.push({ path: paths[at] ?? "", unit: print.unit })
   })
   return kept
@@ -613,24 +658,32 @@ const used = async (held: readonly Kept[]): Promise<ReadonlyMap<string, readonly
   return names
 }
 
+/** The files of one record directory, `<kind>/<key>/`, of the store laid out at `dir`. */
+const recordsIn = async (dir: string, kind: string, key: string): Promise<PackedFile[]> => {
+  const at = join(dir, kind, key)
+  const names = (await readdir(at).catch(() => [])).filter((n) => n.endsWith(".json"))
+  return names.map((name) => ({ name: `${kind}/${key}/${name}`, path: join(at, name) }))
+}
+
 /**
- * Every file of the prints under `key` in the prints directory `prints` — of `units`
- * alone, where given — and every text they name, by the name each has inside that
- * directory. A print that does not decode is left behind, as `printed` would ignore it.
+ * Every file of the records under the print key `key` in the store laid out at `dir`, by
+ * its path inside that store: its prints with the mark `made`, where given, or all of them,
+ * every text they name, and its kill and dry-run records. A print that does not decode is
+ * left behind, as `printed` would ignore it. With them, the units whose prints are there.
  */
 const packedIn = async (
-  prints: string,
+  dir: string,
   key: string,
-  units: readonly string[] | undefined,
+  made: Mark | undefined,
 ): Promise<{ readonly files: readonly PackedFile[]; readonly units: readonly string[] }> => {
-  const at = join(prints, key)
+  const at = join(dir, "prints", key)
   const names = (await readdir(at).catch(() => [])).filter((n) => n.endsWith(".json"))
   const unitOf = new Map<number, string>()
   const shas = new Set<string>()
   await eachPrint(
     names.map((name) => join(at, name)),
     (print, i) => {
-      if (units !== undefined && !units.includes(print.unit)) return
+      if (made !== undefined && (print.made ?? "trusting") !== made) return
       unitOf.set(i, print.unit)
       for (const s of textsOf(print)) shas.add(s)
     },
@@ -640,29 +693,52 @@ const packedIn = async (
   for (const [i, name] of names.entries()) {
     const unit = unitOf.get(i)
     if (unit === undefined) continue
-    files.push({ name: `${key}/${name}`, path: join(at, name) })
+    files.push({ name: `prints/${key}/${name}`, path: join(at, name) })
     found.push(unit)
   }
   for (const s of [...shas].toSorted()) {
-    const path = join(prints, "texts", s)
+    const path = join(dir, "prints", "texts", s)
     // A text that is gone leaves its print unable to match an edit, never to match wrongly.
-    if (existsSync(path)) files.push({ name: `texts/${s}`, path })
+    if (existsSync(path)) files.push({ name: `prints/texts/${s}`, path })
   }
+  files.push(...(await recordsIn(dir, "kills", key)), ...(await recordsIn(dir, "dry-runs", key)))
   return { files, units: [...new Set(found)] }
 }
 
+/** When the file at `path` was last modified, or `undefined` where there is none. */
+const modified = async (path: string): Promise<number | undefined> =>
+  (await statFile(path).catch(() => undefined))?.mtimeMs
+
 /**
- * Copy the prints under `key` in `from`, and their texts, over this store's own. A unit
- * can end up with more than `PRINTS_PER_UNIT`; the next print kept of it trims them.
+ * Copy the records under the print key `key` in the store laid out at `from` over the store
+ * at `dir`, each written aside and renamed, so a reader never sees half of one. A unit can
+ * end up with more than `PRINTS_PER_UNIT` prints; the next print kept of it trims them. A
+ * print keeps the later of its two last uses, so one adopted and never used here is not
+ * taken for the most recently used.
  */
-const adoptInto = async (prints: string, from: string, key: string): Promise<readonly string[]> => {
-  const { files, units } = await packedIn(from, key, undefined)
+const adoptInto = async (
+  dir: string,
+  from: string,
+  key: string,
+  made: Mark | undefined,
+): Promise<readonly string[]> => {
+  const { files, units } = await packedIn(from, key, made)
   await Promise.all(
-    [...new Set(files.map((f) => dirname(join(prints, f.name))))].map((d) =>
+    [...new Set(files.map((f) => dirname(join(dir, f.name))))].map((d) =>
       mkdir(d, { recursive: true }),
     ),
   )
-  await Promise.all(files.map((f) => copyFile(f.path, join(prints, f.name))))
+  await Promise.all(
+    files.map(async (f) => {
+      const to = join(dir, f.name)
+      const aside = `${to}.${randomUUID()}`
+      const [there, here] = await Promise.all([modified(f.path), modified(to)])
+      await copyFile(f.path, aside)
+      const last = Math.max(there ?? 0, here ?? 0) / 1000
+      if (f.name.startsWith("prints/") && last > 0) await utimes(aside, last, last)
+      await rename(aside, to)
+    }),
+  )
   return units
 }
 
@@ -705,7 +781,7 @@ export const openStore = (dir: string, machine: Machine = THIS_MACHINE): Store =
     const at = join(places.prints, key)
     const paths = (await readdir(at).catch(() => [])).map((name) => join(at, name))
     const reading = readingHere()
-    const held = await heldAmong(paths, acceptedOn(machine.trusts), (print) =>
+    const held = await heldAmong(paths, machine.trusts, (print) =>
       holds(print, cwd, places.texts, reading),
     )
     return used(held)
@@ -760,12 +836,11 @@ export const openStore = (dir: string, machine: Machine = THIS_MACHINE): Store =
       )
       const paths = byUse.toSorted((x, y) => y.at - x.at).map((p) => p.path)
       const reading = readingHere()
-      const accepts = acceptedOn(machine.trusts)
       const reasons = new Map<string, string>()
       const held = new Set<string>()
       await eachPrint(paths, (print) => {
         if (held.has(print.unit)) return
-        const why = whyNot(print, cwd, places.texts, reading, accepts)
+        const why = whyNot(print, cwd, places.texts, reading, machine.trusts)
         if (why === undefined) {
           held.add(print.unit)
           reasons.delete(print.unit)
@@ -775,10 +850,11 @@ export const openStore = (dir: string, machine: Machine = THIS_MACHINE): Store =
     },
     print: async (key, cwd, recording, proved) => {
       const recorded = await recordedIn(recording, cwd, proved)
-      return keepPrints(places, key, cwd, recorded)
+      return keepPrints(places, key, cwd, recorded, markOf(machine))
     },
-    packed: async (key, of) => (await packedIn(places.prints, key, of)).files,
-    adopt: (key, from) => adoptInto(places.prints, from, key),
+    packed: async (key, made) => (await packedIn(dir, key, made)).files,
+    adopt: (key, from, made) => adoptInto(dir, from, key, made),
+    trim: async (key) => dropPast(places, key, await prefixesIn(join(places.prints, key))),
   }
 }
 

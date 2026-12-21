@@ -25,6 +25,10 @@
 // the result: the reporter keeps each timeout, in the main process, from the run options
 // Stryker planned for the mutant. Kills are kept by the worker that saw them.
 //
+// Where `skore.sync` names a git remote, the reporter publishes the records under the
+// label's print key to it once the run ends, as `skore --sync` does (see `sync.ts`): the
+// project's skore run fetches them, so another machine starts from this one's kills.
+//
 // Stryker runs this module in its own process and in each worker. It imports the project's
 // `@stryker-mutator/vitest-runner` from the project at run time, as Stryker does.
 
@@ -35,6 +39,7 @@ import { pathToFileURL } from "node:url"
 import { printKey } from "@skore/core/keys"
 import { THIS_MACHINE } from "@skore/core/machine"
 import { openStore, type Store, storeDir } from "@skore/core/store"
+import { notSynced, publishShared } from "@skore/core/sync"
 import type { MutantResult } from "@stryker-mutator/api/core"
 import {
   commonTokens,
@@ -592,7 +597,7 @@ const createReporter = (options: Configured): Reporter => {
   const stryker = process.cwd()
   const refused = refusalOf(options)
   const place = refused === undefined ? placeOf(options, stryker) : undefined
-  const explain = skoreOptionsOf(options).explain
+  const { explain, sync } = skoreOptionsOf(options)
   let reading: Reading | undefined
   const readingHere = (at: Place): Reading => {
     reading ??= readingOf(at)
@@ -685,6 +690,11 @@ const createReporter = (options: Configured): Reporter => {
           out.push(`  ${name} — ${reason}`)
       }
       process.stdout.write(`${out.join("\n")}\n`)
+      if (sync === undefined || place === undefined) return
+      const at = { cwd: place.root, remote: sync, store: place.store }
+      const keys = { prints: [place.key], tree: undefined, units: [], passes: [] }
+      const unsynced = await publishShared(at, keys)
+      if (unsynced !== undefined) process.stderr.write(notSynced(sync, unsynced))
     },
   }
 }
@@ -730,6 +740,11 @@ export const strykerValidationSchema = {
           description: "Whether the skore reporter says why each mutant that ran was not reused.",
           type: "boolean",
           default: false,
+        },
+        sync: {
+          description:
+            "The git remote the skore reporter publishes the run's records to when it ends, as that run's --sync names it.",
+          type: "string",
         },
       },
     },

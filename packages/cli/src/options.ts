@@ -6,7 +6,6 @@ import { Refused } from "./refused.ts"
 export const USAGE = `usage: skore [options] <command>…
        skore [options] -- <word>…
        skore changed [--select <file>] [--since-tree <tree>] [--base <commit>]
-       skore proofs publish|read|fetch [--prints-from <tree>] [options] <command>…
 
 options:
   --label <name>         what units and prints are kept under (default: the stage's own)
@@ -23,7 +22,8 @@ options:
   --base <commit>        the commit the branch was cut from
   --parallel             start consecutive unclaimed stages together
   --keep-going           run every claimed stage after a failure
-  --store <dir>          where records are kept (default: <git common dir>/skore)`
+  --store <dir>          where records are kept (default: <git common dir>/skore)
+  --sync <remote>        fetch records from the git remote before the run, and publish them to it after`
 
 /** What the arguments ask for. */
 export interface Parsed {
@@ -43,6 +43,8 @@ export interface Parsed {
   readonly keepGoing: boolean
   readonly store: string | undefined
   readonly explain: boolean
+  /** The git remote records are fetched from and published to, where one is named. */
+  readonly sync: string | undefined
 }
 
 const SWITCHES = new Set([
@@ -63,6 +65,7 @@ export const VALUED: ReadonlySet<string> = new Set([
   "--since-tree",
   "--base",
   "--store",
+  "--sync",
 ])
 
 /** The arguments as options and commands; refused, saying why, where one is malformed. */
@@ -110,5 +113,6 @@ export const parse = (args: readonly string[]): Parsed => {
     keepGoing: switches.has("--keep-going"),
     store: one("--store"),
     explain: switches.has("--explain"),
+    sync: one("--sync"),
   }
 }

@@ -30,6 +30,8 @@ export interface SkoreOptions {
   readonly root: string | undefined
   /** Whether the reporter says why each mutant that ran was not reused. */
   readonly explain: boolean
+  /** The git remote the reporter publishes the records under the label's print key to, as `--sync` names it. */
+  readonly sync: string | undefined
 }
 
 /** The part of Stryker's options the plugin reads. */
@@ -52,6 +54,7 @@ export const skoreOptionsOf = (options: Configured): SkoreOptions => {
     store: stringOf(field("store")),
     root: stringOf(field("root")),
     explain: field("explain") === true,
+    sync: stringOf(field("sync")),
   }
 }
 

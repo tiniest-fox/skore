@@ -162,12 +162,24 @@ export interface Exact extends Fact {
 export type Input = Exact | Code | Barrel
 
 /**
+ * Which kind of machine made a print: one that trusts what a print assumes, or a skeptical
+ * one, where `CI` is set — see `trustsOn`. A skeptical machine skips only on a print a
+ * skeptical machine made, so a print made by a skore under test on a laptop never decides
+ * what CI runs. The mark guards against accidents only: anyone can write it.
+ */
+export const MARKS = ["trusting", "skeptical"] as const
+export type Mark = (typeof MARKS)[number]
+
+/**
  * What a test file's last pass depended on. A path inside the checkout is relative to
  * it, so a print made in one worktree is checked against another's files. `assumes` is
- * what its recording leaned on, which a machine has to accept to skip on it.
+ * what its recording leaned on, which a machine has to accept to skip on it. `made` is
+ * set where a skeptical machine made it; a print without it counts as a trusting
+ * machine's, which is the weaker claim, so a print kept before the mark is read as one.
  */
 export interface Print {
   readonly unit: string
   readonly inputs: readonly Input[]
   readonly assumes?: readonly Assumption[]
+  readonly made?: "skeptical"
 }

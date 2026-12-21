@@ -4,10 +4,11 @@
 // each mutant, and what the `skore` reporter printed.
 
 import { spawnSync } from "node:child_process"
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
-import { ownEnv, project, REPO, skore } from "./support/project.ts"
+import { linkModules, ownEnv, project, REPO, skore } from "./support/project.ts"
 
 /** The plugin Stryker loads: the source, or the published package's where `SKORE_TEST_STRYKER` names it. */
 const PLUGIN =
@@ -251,8 +252,13 @@ const stryker = (dir: string): Mutated => {
   return { line, explained, outcomes: outcomesIn(dir), dry, planned: plannedIn(dir) }
 }
 
-const tests = (dir: string): void => {
-  const ran = skore(dir, ["--label", LABEL, "--", "vitest", "run"])
+const gitIn = (cwd: string, ...args: readonly string[]): void => {
+  const ran = spawnSync("git", args, { cwd, encoding: "utf8" })
+  if (ran.status !== 0) throw new Error(`git ${args.join(" ")}: ${ran.stderr}`)
+}
+
+const tests = (dir: string, more: readonly string[] = []): void => {
+  const ran = skore(dir, [...more, "--label", LABEL, "--", "vitest", "run"])
   if (ran.status !== 0)
     throw new Error(`skore exited ${String(ran.status)}:\n${ran.stdout}${ran.stderr}`)
 }
@@ -691,6 +697,34 @@ test("count", () => expect(count(3)).toBe(3))
       })
       expect(again.line).toBe(
         "skore: 2 kills reused, 0 mutants ran, dry run reused for 1 of 1 test file",
+      )
+    },
+  )
+
+  it(
+    "reuses in a second clone the kills a first clone published through skore.sync",
+    { timeout: 240_000 },
+    () => {
+      const first = project(FILES, true)
+      const origin = realpathSync(mkdtempSync(join(tmpdir(), "skore-origin-")))
+      gitIn(origin, "init", "-q", "--bare")
+      gitIn(first, "remote", "add", "origin", origin)
+      gitIn(first, "push", "-q", "origin", "HEAD:refs/heads/main")
+      config(first, { label: LABEL, store: ".store", sync: "origin" })
+      tests(first, ["--sync", "origin"])
+      const made = stryker(first)
+      expect(made.outcomes).toEqual(FIRST)
+
+      const second = realpathSync(mkdtempSync(join(tmpdir(), "skore-clone-")))
+      gitIn(second, "clone", "-q", "-b", "main", origin, ".")
+      linkModules(second)
+      config(second, { label: LABEL, store: ".store" })
+      tests(second, ["--sync", "origin"])
+      const reused = stryker(second)
+      expect(reused.outcomes).toEqual(REUSED_ALL)
+      expect(reused.dry).toEqual([])
+      expect(reused.line).toBe(
+        "skore: 6 kills reused, 2 mutants ran, dry run reused for 3 of 3 test files",
       )
     },
   )
