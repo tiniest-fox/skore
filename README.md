@@ -208,6 +208,11 @@ finds the earlier results again. Where the plugin cannot read one of those files
 Vitest instance does not name them, it reuses and keeps nothing, runs the whole dry run, and
 its closing line says why.
 
+The plugin follows no file past that list. An option given on Stryker's command line rather
+than in its config file, a file a JavaScript Stryker config imports, and a file a setup file
+imports are not part of the mutation config, so an edit to one reuses the earlier results:
+list such a file in `skore.inputs`, and keep such an option in the Stryker config file.
+
 skore records no environment variable. Where one changes what the tests do, as a level that
 picks how many cases run, name it in `skore.env`:
 `"skore": { "label": "unit", "env": ["TEST_LEVEL"] }`. A kill, a timeout or a dry-run part is then reused only by a run where

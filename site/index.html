@@ -906,6 +906,13 @@
               in: anything else the run depends on, such as a fixture a setup file reads.
             </li>
             <li>
+              The plugin follows no file past that list. An option given on Stryker's command line
+              rather than in its config file, a file a JavaScript Stryker config imports, and a file
+              a setup file imports are not part of the mutation config, so an edit to one reuses the
+              earlier results: list such a file in skore.inputs, and keep such an option in the
+              Stryker config file.
+            </li>
+            <li>
               skore.env names environment variables, which skore does not otherwise record, whose
               values a kill, a timeout or a dry-run part was made under: "env": ["TEST_LEVEL"]. Each
               is reused only by a run where every named variable has the value it had, and an unset
