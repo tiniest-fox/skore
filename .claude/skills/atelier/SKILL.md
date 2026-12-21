@@ -596,6 +596,19 @@ so read it before writing one and again before opening the next.
    Leaving it up also makes `atelier read` quicker, because it attaches to the running
    gallery instead of booting its own.
 
+   **`atelier dev --built` is for a gallery reached through a slow proxy** — a remote
+   sandbox, where every request costs a round trip. Run plain `atelier dev` everywhere
+   else; built mode trades the instant reload for fewer requests, and on your own machine
+   it buys nothing. Under it an edit is not live. Once your burst of edits goes quiet, each
+   round it touched rebuilds in the background, and only the frames whose design changed
+   reload, keeping their knobs. Until then the gallery, and `read`, `check` and `shot`
+   with it, show the round's last good build, so give a rebuild a moment before asking
+   about what you just wrote. A rebuild that fails leaves that last good build on screen
+   under a note naming the failing file, and the next good build clears it; a passing
+   `check` there says nothing about the newest edit, so read the note too. A design that
+   imports a file which does not exist yet outside its round folder is not rebuilt when
+   that file is created: touch the design.
+
    **A gallery is one checkout, and every command follows the one you are in.** A round
    living in another git worktree is not in this gallery and not in `atelier list` — a
    design there imports that branch's code, and only a server booted there resolves it.
@@ -1177,6 +1190,8 @@ like, which pairs are worth checking — those are the design question, and they
 atelier new <name> [--names a,b] [--count 3] [--empty]   start a study
 atelier dev [--port <n>] [--open]          serve gallery + panel (blocks; run in background)
                                            already serving this .atelier? says where, exits
+atelier dev --built                        rounds built ahead, rebuilt once edits settle —
+                                           only behind a slow proxy
 atelier check [ref]                        is anything broken? renders, manifest, every knob
                                            — the one command that exits non-zero
 atelier read [ref]                         what a design is actually made of, as text
