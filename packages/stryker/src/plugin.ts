@@ -18,7 +18,8 @@
 // only the test files whose kept record does not stand (see `dry-run.ts`); the rest answer
 // from their records. It runs whole, as Stryker would run it, and keeps no record, where the
 // plugin cannot vouch: no label, a `coverageAnalysis` other than `perTest`, a vitest project
-// with `isolate: false`, or a Vitest instance or instrumented file it cannot read.
+// with `isolate: false`, a Vitest instance or instrumented file it cannot read, or a
+// mutated file whose original is not where it takes Stryker's directory to be.
 //
 // Stryker's main process times a mutant out by ending its worker, so the worker never sees
 // the result: the reporter keeps each timeout, in the main process, from the run options
@@ -27,7 +28,7 @@
 // Stryker runs this module in its own process and in each worker. It imports the project's
 // `@stryker-mutator/vitest-runner` from the project at run time, as Stryker does.
 
-import { readFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { isAbsolute, join, posix, relative, resolve, sep } from "node:path"
 import { pathToFileURL } from "node:url"
@@ -339,15 +340,33 @@ const listingOf = async (inner: TestRunner): Promise<Listing | undefined> => {
   return { isolated, files: [...new Set(files)] }
 }
 
-/** Each mutated file of a dry run, from its sandbox copy, or `undefined` where one cannot be read. */
-const mutatedIn = (files: readonly string[] | undefined, place: Place): Mutated[] | undefined => {
+/** Where a dry run's files are: Stryker's own directory, and the sandbox copy of it the worker runs in. */
+interface Directories {
+  readonly stryker: string
+  readonly sandbox: string
+}
+
+/**
+ * Each mutated file of a dry run, from its copy in the sandbox, named by its original in
+ * Stryker's directory. `undefined` where a copy is not in the sandbox or cannot be read, or
+ * where an original is not there: then the directory named as Stryker's is not the one the
+ * sandbox was copied from, as when the variable naming it was inherited from another run,
+ * and no name would match a print's inputs.
+ */
+const mutatedIn = (
+  files: readonly string[] | undefined,
+  place: Place,
+  at: Directories,
+): Mutated[] | undefined => {
   if (files === undefined) return undefined
+  const insides = files.map((file) => relative(at.sandbox, file))
+  if (insides.some((inside) => inside.startsWith(`..${sep}`) || isAbsolute(inside)))
+    return undefined
+  const originals = insides.map((inside) => join(at.stryker, inside))
+  if (!originals.every((original) => existsSync(original))) return undefined
   try {
-    return files.map((file) =>
-      mutatedOf(
-        nameFrom(place.root, join(STRYKER, relative(process.cwd(), file))),
-        readFileSync(file, "utf8"),
-      ),
+    return files.map((file, index) =>
+      mutatedOf(nameFrom(place.root, originals[index] ?? file), readFileSync(file, "utf8")),
     )
   } catch {
     return undefined
@@ -386,9 +405,11 @@ export const dryRunOf = async (
   dry: DryRunOptions,
   place: Place,
   reading: Reading,
+  factor: number,
+  at: Directories = { stryker: STRYKER, sandbox: process.cwd() },
 ): Promise<DryRunResult> => {
   const listing = await listingOf(inner)
-  const mutated = listing?.isolated === true ? mutatedIn(dry.files, place) : undefined
+  const mutated = listing?.isolated === true ? mutatedIn(dry.files, place, at) : undefined
   if (listing === undefined || mutated === undefined || listing.files.length === 0)
     return inner.dryRun(dry)
   const wanted = dry.testFiles === undefined ? undefined : new Set(dry.testFiles)
@@ -409,9 +430,15 @@ export const dryRunOf = async (
   )
   const held = records.filter((r): r is Held => r !== undefined)
   const toRun = files.filter((path) => !held.some((h) => h.path === path))
+  const started = performance.now()
   const fresh = toRun.length === 0 ? undefined : await inner.dryRun({ ...dry, testFiles: toRun })
+  const grossMs = performance.now() - started
   if (fresh !== undefined && fresh.status !== DryRunStatus.Complete) return fresh
-  const { result, reused } = mergedRun(fresh, held, mutated)
+  // This run's overhead, as Stryker counts it, shared over the test files it ran.
+  const ranFiles = new Set((fresh?.tests ?? []).map((t) => t.id.slice(0, t.id.indexOf("#")))).size
+  const netMs = (fresh?.tests ?? []).reduce((sum, t) => sum + t.timeSpentMs, 0)
+  const overheadMs = ranFiles === 0 ? 0 : Math.max(0, grossMs - netMs) / ranFiles
+  const { result, reused } = mergedRun(fresh, held, mutated, { overheadMs, factor })
   const keeping = toRun.map(async (path) => {
     const file = fileOf(path)
     const tests = (fresh?.tests ?? []).filter((t) => t.id.startsWith(`${file}#`))
@@ -420,7 +447,9 @@ export const dryRunOf = async (
     const named = new Set<string>()
     for (const name of of.keys()) for (const input of inputs.get(name) ?? []) named.add(input)
     const record =
-      tests.length === 0 ? undefined : dryRecordOf(tests, fresh?.mutantCoverage, mutated, of, named)
+      tests.length === 0
+        ? undefined
+        : dryRecordOf(tests, fresh?.mutantCoverage, mutated, of, named, overheadMs)
     if (record !== undefined) await place.store.keepDryRun(place.key, unit, JSON.stringify(record))
   })
   await Promise.all(keeping)
@@ -446,7 +475,7 @@ const createRunner = (injector: Injector<PluginContext>): TestRunner => {
       const place = refused === undefined ? placeOf(options, STRYKER) : undefined
       if (place === undefined) return inner.dryRun(dry)
       found ??= { place, reading: readingOf(place) }
-      return dryRunOf(inner, dry, place, found.reading)
+      return dryRunOf(inner, dry, place, found.reading, options.timeoutFactor)
     },
     mutantRun: async (run) => {
       const inner = await ready

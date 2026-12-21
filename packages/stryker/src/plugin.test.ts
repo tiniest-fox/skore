@@ -35,10 +35,15 @@ const vitestOf = (isolate: boolean) => ({
   globTestSpecifications: () => Promise.resolve([{ moduleId: "/sandbox/test/a.test.js" }]),
 })
 
-/** The dry run of `inner` in a fresh project whose one mutated file is `mutated`, and whether a record was kept. */
+/**
+ * The dry run of `inner` in a fresh project, its own sandbox, whose one mutated file is
+ * `mutated`, with Stryker's directory `stryker` (by default the project, so the sandbox copy
+ * is its own original), and whether a record was kept.
+ */
 const dryRunIn = async (
   runner: TestRunner,
   mutated: (dir: string) => string,
+  stryker?: string,
 ): Promise<{ readonly options: DryRunOptions; readonly kept: boolean }> => {
   const dir = mkdtempSync(join(tmpdir(), "skore-dry-"))
   const place = placeOf(
@@ -52,7 +57,10 @@ const dryRunIn = async (
     coverageAnalysis: "perTest",
     files: [mutated(dir)],
   }
-  await dryRunOf(runner, options, place, readingOf(place))
+  await dryRunOf(runner, options, place, readingOf(place), 1.5, {
+    stryker: stryker ?? dir,
+    sandbox: dir,
+  })
   return { options, kept: existsSync(join(dir, "store", "dry-runs")) }
 }
 
@@ -84,6 +92,14 @@ describe("the skore runner's dry run", () => {
   it("runs whole and keeps nothing where a mutated file cannot be read", async () => {
     const { runner, calls } = innerWith(vitestOf(true))
     const { options, kept } = await dryRunIn(runner, (dir) => join(dir, "gone.js"))
+    expect({ calls, kept }).toEqual({ calls: [options], kept: false })
+  })
+
+  it("runs whole and keeps nothing where Stryker's directory holds no original of a mutated file", async () => {
+    const { runner, calls } = innerWith(vitestOf(true))
+    // As where the variable naming it was inherited from another Stryker run.
+    const elsewhere = mkdtempSync(join(tmpdir(), "skore-elsewhere-"))
+    const { options, kept } = await dryRunIn(runner, readable, elsewhere)
     expect({ calls, kept }).toEqual({ calls: [options], kept: false })
   })
 })

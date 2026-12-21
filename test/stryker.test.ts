@@ -157,7 +157,51 @@ const plannedIn = (dir: string): Planned => {
   return planned
 }
 
-/** Stryker run once in `dir` with `"testRunner": "vitest"` and no skore plugin, and how it planned each mutant. */
+/**
+ * A Stryker reporter that writes the time limit Stryker planned for each mutant it runs to
+ * `limits.json`, by its file, line and replacement.
+ */
+const LIMITS_REPORTER = `import { writeFileSync } from "node:fs"
+import { relative } from "node:path"
+function create() {
+  return {
+    onMutationTestingPlanReady({ mutantPlans }) {
+      const limits = {}
+      for (const plan of mutantPlans) {
+        // A mutant Stryker settles without running it has no limit that matters: an early
+        // result, or a run of no test, which it reports as not covered.
+        const filter = plan.runOptions && plan.runOptions.testFilter
+        if (plan.plan !== "Run" || (filter && filter.length === 0)) continue
+        const m = plan.mutant
+        limits[\`\${relative(process.cwd(), m.fileName)}:\${m.location.start.line + 1} \${m.replacement}\`] = plan.runOptions.timeout
+      }
+      writeFileSync("limits.json", JSON.stringify(limits))
+    },
+  }
+}
+create.inject = []
+export const strykerPlugins = [{ kind: "Reporter", name: "limits", factory: create }]
+`
+
+/** The time limit Stryker planned for each mutant, as the `limits` reporter wrote it in `dir`. */
+const limitsIn = (dir: string): Readonly<Record<string, number>> => {
+  const value: unknown = JSON.parse(readFileSync(join(dir, "limits.json"), "utf8"))
+  const limits: Record<string, number> = {}
+  for (const [mutant, limit] of Object.entries(
+    typeof value === "object" && value !== null ? value : {},
+  ))
+    if (typeof limit === "number") limits[mutant] = limit
+  return limits
+}
+
+/** The entries of `list` but `left`, where it is a list. */
+const without = (list: unknown, left: string): unknown[] =>
+  Array.isArray(list) ? list.filter((entry) => entry !== left) : []
+
+/**
+ * Stryker run once in `dir` with `"testRunner": "vitest"` and no skore plugin, every other
+ * plugin and reporter kept, and how it planned each mutant.
+ */
 const unplugged = (dir: string): Planned => {
   const path = join(dir, "stryker.config.json")
   const mine = readFileSync(path, "utf8")
@@ -167,8 +211,8 @@ const unplugged = (dir: string): Planned => {
     JSON.stringify({
       ...(typeof value === "object" ? value : {}),
       testRunner: "vitest",
-      plugins: ["@stryker-mutator/vitest-runner"],
-      reporters: ["json"],
+      plugins: without(field(value, "plugins"), PLUGIN),
+      reporters: without(field(value, "reporters"), "skore"),
       skore: undefined,
     }),
   )
@@ -319,6 +363,36 @@ describe("skore's Stryker plugin", () => {
         static: false,
       })
       expect(after.planned).toEqual(unplugged(dir))
+    },
+  )
+
+  it(
+    "plans no mutant a shorter time limit from a reused dry run than a full dry run gives it",
+    { timeout: 180_000 },
+    () => {
+      const dir = project({ ...FILES, "limits.mjs": LIMITS_REPORTER }, true)
+      config(
+        dir,
+        { label: LABEL, store: ".store" },
+        {
+          plugins: ["@stryker-mutator/vitest-runner", PLUGIN, "./limits.mjs"],
+          reporters: ["json", "skore", "limits"],
+        },
+      )
+      tests(dir)
+      stryker(dir)
+      const reused = stryker(dir)
+      expect(reused.dry).toEqual([])
+      const plugged = limitsIn(dir)
+      unplugged(dir)
+      const full = limitsIn(dir)
+      expect(Object.keys(plugged).toSorted()).toEqual(Object.keys(full).toSorted())
+      // Each mutant whose limit came out shorter, with both limits.
+      const tighter = Object.entries(full).flatMap(([mutant, limit]) => {
+        const reusedLimit = plugged[mutant] ?? 0
+        return reusedLimit < limit ? [[mutant, reusedLimit, limit]] : []
+      })
+      expect(tighter).toEqual([])
     },
   )
 

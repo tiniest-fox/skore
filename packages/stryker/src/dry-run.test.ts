@@ -53,6 +53,8 @@ const COVERAGE: MutantCoverage = {
 }
 const THEN = [mutatedOf("src/add.js", add(0)), mutatedOf("src/sub.js", sub(2))]
 const PRINTS = new Map([["p1", "s1"]])
+/** Timing that pads no test. */
+const NO_PAD = { overheadMs: 0, factor: 1.5 }
 
 const recordOfAdd = (): DryRunRecord => {
   const kept = dryRecordOf(
@@ -61,6 +63,7 @@ const recordOfAdd = (): DryRunRecord => {
     THEN,
     PRINTS,
     new Set(["src/add.js"]),
+    40,
   )
   if (kept === undefined) throw new Error("no record")
   return kept
@@ -103,17 +106,18 @@ describe("a dry-run record", () => {
       static: [["src/sub.js", 0, 1]],
       files: { "src/add.js": THEN[0]?.hash, "src/sub.js": THEN[1]?.hash },
       prints: { p1: "s1" },
+      overheadMs: 40,
     })
     expect(decodeDryRun(JSON.stringify(kept))).toEqual(JSON.parse(JSON.stringify(kept)))
   })
 
   it("is not kept with no print holding, a failed test, or a mutant in no file read", () => {
     const adds = [test("test/add.test.js#adds")]
-    expect(dryRecordOf(adds, COVERAGE, THEN, new Map(), new Set())).toBeUndefined()
+    expect(dryRecordOf(adds, COVERAGE, THEN, new Map(), new Set(), 0)).toBeUndefined()
     expect(
-      dryRecordOf([test("test/add.test.js#adds", true)], COVERAGE, THEN, PRINTS, new Set()),
+      dryRecordOf([test("test/add.test.js#adds", true)], COVERAGE, THEN, PRINTS, new Set(), 0),
     ).toBeUndefined()
-    expect(dryRecordOf(adds, COVERAGE, THEN.slice(0, 1), PRINTS, new Set())).toBeUndefined()
+    expect(dryRecordOf(adds, COVERAGE, THEN.slice(0, 1), PRINTS, new Set(), 0)).toBeUndefined()
   })
 
   it("decodes nothing that is not one", () => {
@@ -121,6 +125,10 @@ describe("a dry-run record", () => {
     expect(decodeDryRun("{")).toBeUndefined()
     expect(
       decodeDryRun(JSON.stringify({ ...recordOfAdd(), static: [["a", "b", 1]] })),
+    ).toBeUndefined()
+    // A record kept before records kept an overhead share: its file runs, and keeps one.
+    expect(
+      decodeDryRun(JSON.stringify({ ...recordOfAdd(), overheadMs: undefined })),
     ).toBeUndefined()
   })
 })
@@ -153,8 +161,8 @@ describe("whether a dry-run record stands", () => {
     )
     expect(stands(kept, PRINTS, inputs(["src/add.js"]), edited)).toBe(true)
     expect(
-      mergedRun(undefined, [{ record: kept, file: "test/add.test.js", path: "/a" }], edited).result
-        .mutantCoverage?.static,
+      mergedRun(undefined, [{ record: kept, file: "test/add.test.js", path: "/a" }], edited, NO_PAD)
+        .result.mutantCoverage?.static,
     ).toEqual({})
     // A file no longer mutated has no ids to cover.
     expect(stands(kept, PRINTS, inputs(["src/add.js"]), THEN.slice(0, 1))).toBe(true)
@@ -176,7 +184,7 @@ describe("a dry run made of kept records and a fresh run", () => {
       mutantCoverage: { perTest: { "test/sub.test.js#subs": { "5": 1 } }, static: { "0": 1 } },
     }
     const held = [{ record: kept, file: "test/add.test.js", path: "/sandbox/test/add.test.js" }]
-    const { result, reused } = mergedRun(fresh, held, now)
+    const { result, reused } = mergedRun(fresh, held, now, NO_PAD)
     expect(reused).toBe(1)
     expect(result.tests.map((t) => [t.id, t.status, t.fileName])).toEqual([
       ["test/sub.test.js#subs", TestStatus.Success, "/sandbox/test/sub.test.js"],
@@ -197,9 +205,32 @@ describe("a dry run made of kept records and a fresh run", () => {
     const held = [
       { record: recordOfAdd(), file: "test/add.test.js", path: "/sandbox/test/add.test.js" },
     ]
-    const { result, reused } = mergedRun(fresh, held, THEN)
+    const { result, reused } = mergedRun(fresh, held, THEN, { overheadMs: 10, factor: 2 })
     expect(reused).toBe(0)
-    expect(result.tests).toHaveLength(1)
+    // Nothing reused: the times are the fresh run's own.
+    expect(result.tests.map((t) => t.timeSpentMs)).toEqual([3])
     expect(result.mutantCoverage).toEqual({ perTest: {}, static: {} })
+  })
+
+  it("raises every test's time by the overhead a held file hides", () => {
+    const fresh: CompleteDryRunResult = {
+      status: DryRunStatus.Complete,
+      tests: [test("test/sub.test.js#subs")],
+      mutantCoverage: { perTest: {}, static: {} },
+    }
+    const held = [
+      { record: recordOfAdd(), file: "test/add.test.js", path: "/sandbox/test/add.test.js" },
+    ]
+    // The largest share, the record's 40, over two test files is 80.
+    const { result } = mergedRun(fresh, held, THEN, { overheadMs: 5, factor: 2 })
+    expect(result.tests.map((t) => [t.id, t.timeSpentMs])).toEqual([
+      ["test/sub.test.js#subs", 83],
+      ["test/add.test.js#adds", 83],
+    ])
+    // Below a factor of 1, by that over the factor, so the factor gives it back whole.
+    const low = mergedRun(fresh, held, THEN, { overheadMs: 5, factor: 0.5 })
+    expect(low.result.tests.map((t) => t.timeSpentMs)).toEqual([163, 163])
+    // The fresh run's own results are left as they were, for its records.
+    expect(fresh.tests[0]?.timeSpentMs).toBe(3)
   })
 })

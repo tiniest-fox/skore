@@ -208,12 +208,20 @@ an edit to one file renumbers the mutants of every file after it: a kept part na
 mutant by its file and its place among that file's mutants, and takes the file's numbers in
 this run. A test file added since the last skore run has no print, so it runs.
 
+Stryker gives each mutant a time limit that includes the dry run's overhead: its wall time
+less every test's own time. A reused test file's time counts without the file running, which
+would shrink that overhead toward none, and every limit with it. So where it reuses any test
+file, the plugin estimates a whole dry run's overhead from what each kept part measured, and
+adds it to every test's time. A limit then errs long, which costs only waiting on a mutant
+that hangs.
+
 Stryker's static coverage, the mutants a module reaches as it loads, is not split by test
 file: each kept part holds the static coverage of the whole run that kept it, and the plugin
 takes the union. A stale entry has Stryker run a mutant as static, against every test, where
 it would otherwise have been left as uncovered. Under `isolate: false`, coverage depends on
 the order the files run in, so the dry run runs whole and nothing of it is kept; so does the
-dry run of a project whose Vitest instance or instrumented files the plugin cannot read.
+dry run of a project whose Vitest instance or instrumented files the plugin cannot read, or
+whose mutated files are not in the directory the plugin takes as Stryker's.
 
 Kill, timeout and dry-run records are kept in the store under the prints' key, so every
 worktree shares them.

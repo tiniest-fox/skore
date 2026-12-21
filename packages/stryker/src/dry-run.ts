@@ -22,6 +22,18 @@
 // records give. A stale entry only has Stryker run a mutant as static, against every test,
 // where it would have had no coverage.
 //
+// Stryker gives each mutant a time limit of its covering tests' times, times its timeout
+// factor, plus a fixed allowance, plus an overhead: the dry run's wall time less every test's
+// time. A held test's time counts without its file running, so that overhead falls toward
+// none. Each record keeps its share of the overhead of the run that kept it, that run's
+// overhead over the files it ran. Where any file is held, the run's overhead is taken as the
+// largest share known times its number of test files, and every test's time is raised by that
+// much, or by that over the factor where the factor is below 1. Any mutant a test covers then
+// gets that overhead back at least once, times the factor where it is above 1, which covers
+// what the plugin cannot time itself, such as Stryker's own messages to its worker, and the
+// run-to-run noise in it. A mutant several tests cover gets more: a limit errs long, which
+// costs only waiting.
+//
 // It reads and writes nothing: the plugin hands it the texts and the store's answers.
 
 import { createHash } from "node:crypto"
@@ -94,6 +106,8 @@ export interface DryRunRecord {
   readonly files: Readonly<Record<string, string>>
   /** The snapshot of each print of its test file that held then, by print name. */
   readonly prints: Readonly<Record<string, string>>
+  /** Its share of the overhead of the run that kept it, in milliseconds. */
+  readonly overheadMs: number
 }
 
 /** A mutant of the run now, by id, as its file and place, and back. */
@@ -145,6 +159,7 @@ export const dryRecordOf = (
   files: readonly Mutated[],
   vouching: ReadonlyMap<string, string>,
   inputs: ReadonlySet<string>,
+  overheadMs: number,
 ): DryRunRecord | undefined => {
   if (vouching.size === 0 || tests.some((t) => t.status === TestStatus.Failed)) return undefined
   const ids = idsOf(files)
@@ -173,6 +188,7 @@ export const dryRecordOf = (
       files.filter((f) => inputs.has(f.name) || covered.has(f.name)).map((f) => [f.name, f.hash]),
     ),
     prints: Object.fromEntries(vouching),
+    overheadMs,
   }
 }
 
@@ -219,16 +235,19 @@ export const decodeDryRun = (text: string | undefined): DryRunRecord | undefined
     const statics: unknown = Reflect.get(value, "static")
     const files: unknown = Reflect.get(value, "files")
     const prints: unknown = Reflect.get(value, "prints")
+    const overheadMs: unknown = Reflect.get(value, "overheadMs")
     if (!Array.isArray(tests) || !tests.every(isKeptTest)) return undefined
     if (typeof perTest !== "object" || perTest === null || !Object.values(perTest).every(isHits))
       return undefined
     if (!isHits(statics) || !isStrings(files) || !isStrings(prints)) return undefined
+    if (typeof overheadMs !== "number" || !(overheadMs >= 0)) return undefined
     return {
       tests,
       perTest: Object.fromEntries(Object.entries(perTest).filter(([, hits]) => isHits(hits))),
       static: statics,
       files,
       prints,
+      overheadMs,
     }
   } catch {
     return undefined
@@ -285,14 +304,27 @@ const addHits = (
   }
 }
 
+/** What a run's time limits are made from: the fresh run's overhead share, and Stryker's timeout factor. */
+export interface Timing {
+  /** The fresh run's overhead over the test files it ran, in milliseconds; 0 where none ran. */
+  readonly overheadMs: number
+  readonly factor: number
+}
+
+/** `tests` each with `padMs` more time. */
+const padded = (tests: readonly TestResult[], padMs: number): TestResult[] =>
+  tests.map((t) => ({ ...t, timeSpentMs: t.timeSpentMs + padMs }))
+
 /**
  * The dry run of `fresh`, the run of every test file not held, or of none where it is
  * `undefined`, together with each record of `held`. A test file the fresh run ran is its own.
+ * Where any record is used, every test's time is raised to give back the overhead it hides.
  */
 export const mergedRun = (
   fresh: CompleteDryRunResult | undefined,
   held: readonly Held[],
   files: readonly Mutated[],
+  timing: Timing,
 ): { readonly result: CompleteDryRunResult; readonly reused: number } => {
   const ids = idsOf(files)
   const now = new Map(files.map((f) => [f.name, f.hash]))
@@ -301,9 +333,11 @@ export const mergedRun = (
   const perTest: Record<string, Record<string, number>> = { ...fresh?.mutantCoverage?.perTest }
   const statics: Record<string, number> = { ...fresh?.mutantCoverage?.static }
   let reused = 0
+  let share = timing.overheadMs
   for (const { record, file, path } of held) {
     if (ran.has(file)) continue
     reused += 1
+    share = Math.max(share, record.overheadMs)
     for (const t of record.tests) {
       const base = {
         id: `${file}#${t.test}`,
@@ -325,10 +359,12 @@ export const mergedRun = (
     }
     addHits(statics, record.static, record, now, ids)
   }
+  const count = new Set(tests.map((t) => t.id.slice(0, t.id.indexOf("#")))).size
+  const padMs = reused > 0 && timing.factor > 0 ? share * count * Math.max(1, 1 / timing.factor) : 0
   return {
     result: {
       status: DryRunStatus.Complete,
-      tests,
+      tests: padMs > 0 ? padded(tests, padMs) : tests,
       mutantCoverage: { perTest, static: statics },
     },
     reused,

@@ -24,7 +24,9 @@ The Stryker plugin reuses more of a mutation run's results, and says why it rera
   kept part does not stand, and answers for the rest from the store. A part stands while a
   print of its test file holds with every input as it was, and the mutated files it depends
   on are instrumented as they were. An edit renumbers Stryker's mutants, and a kept part
-  follows it. Under vitest's `isolate: false` the dry run runs whole, as before. The closing
+  follows it. Where a test file is reused, every test's time is raised by an estimate of the
+  overhead its file did not spend, so no mutant's time limit is shorter than a whole dry run
+  would make it. Under vitest's `isolate: false` the dry run runs whole, as before. The closing
   line counts the reuse: `skore: 6 kills reused, 2 mutants ran, dry run reused for 3 of 4 test
 files`.
 
