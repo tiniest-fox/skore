@@ -224,14 +224,14 @@ const unplugged = (dir: string): Planned => {
   }
 }
 
-/** Stryker run in `dir` as the project's own, and what it reported. */
-const stryker = (dir: string): Mutated => {
+/** Stryker run in `dir` as the project's own, with `env` added to its environment, and what it reported. */
+const stryker = (dir: string, env: NodeJS.ProcessEnv = {}): Mutated => {
   const log = `${dir}.dry.log`
   rmSync(log, { force: true })
   const ran = spawnSync(process.execPath, [STRYKER, "run"], {
     cwd: dir,
     encoding: "utf8",
-    env: { ...ownEnv(), DRY_LOG: log },
+    env: { ...ownEnv(), ...env, DRY_LOG: log },
   })
   if (ran.status !== 0)
     throw new Error(`stryker exited ${String(ran.status)}:\n${ran.stdout}${ran.stderr}`)
@@ -692,6 +692,93 @@ test("count", () => expect(count(3)).toBe(3))
       expect(again.line).toBe(
         "skore: 2 kills reused, 0 mutants ran, dry run reused for 1 of 1 test file",
       )
+    },
+  )
+
+  /** The fixture with a mutation config of its own, which imports a file and names a setup file. */
+  const MUTATION: Record<string, string> = {
+    ...FILES,
+    "shared.js": `export const include = ["test/**/*.test.js"]\n`,
+    "setup.js": "// Runs before each test file.\n",
+    "vitest.mutate.config.js": `import { include } from "./shared.js"
+export default { test: { include, setupFiles: ["./setup.js"] } }
+`,
+    "fixture.json": "{}\n",
+  }
+
+  const CONFIG_EDITS: readonly (readonly [string, string, string])[] = [
+    ["stryker.config.json", '"concurrency":2', '"concurrency":1'],
+    ["vitest.mutate.config.js", "setupFiles", "/* edited */ setupFiles"],
+    ["shared.js", "export const", "// edited\nexport const"],
+    ["setup.js", "Runs", "Still runs"],
+    ["fixture.json", "{}", '{ "edited": true }'],
+  ]
+
+  it(
+    "reruns every mutant once any file of the mutation config changes, and reuses again once it is reverted",
+    { timeout: 600_000 },
+    () => {
+      const dir = project(MUTATION, true)
+      config(
+        dir,
+        { label: LABEL, store: ".store", inputs: ["fixture.json"] },
+        { vitest: { configFile: "vitest.mutate.config.js" } },
+      )
+      tests(dir)
+      stryker(dir)
+      const ALL = "skore: 6 kills reused, 2 mutants ran, dry run reused for 3 of 3 test files"
+      const NONE = "skore: 0 kills reused, 8 mutants ran, dry run reused for 0 of 3 test files"
+      expect(stryker(dir).line).toBe(ALL)
+      // For each file: the closing line once it is edited, and once the edit is reverted.
+      const lines = CONFIG_EDITS.map(([file, from, to]) => {
+        edit(dir, file, from, to)
+        const edited = stryker(dir)
+        edit(dir, file, to, from)
+        const reverted = stryker(dir)
+        return [file, edited.line, edited.dry.length, reverted.outcomes, reverted.line]
+      })
+      expect(lines).toEqual(CONFIG_EDITS.map(([file]) => [file, NONE, 3, REUSED_ALL, ALL]))
+    },
+  )
+
+  it(
+    "keeps kills made under each value of a skore.env variable apart, reading the same prints",
+    { timeout: 240_000 },
+    () => {
+      const dir = project(FILES, true)
+      config(dir, { label: LABEL, store: ".store", env: ["TEST_LEVEL"] })
+      tests(dir)
+      const quick = { TEST_LEVEL: "quick" }
+      const standard = { TEST_LEVEL: "standard" }
+      expect([stryker(dir, quick), stryker(dir, standard)].map((m) => m.line)).toEqual([
+        "skore: 0 kills reused, 8 mutants ran, dry run reused for 0 of 3 test files",
+        "skore: 0 kills reused, 8 mutants ran, dry run reused for 0 of 3 test files",
+      ])
+      const again = [stryker(dir, quick), stryker(dir, standard)]
+      expect(again.map((m) => m.outcomes)).toEqual([REUSED_ALL, REUSED_ALL])
+      expect(again.map((m) => m.line)).toEqual([
+        "skore: 6 kills reused, 2 mutants ran, dry run reused for 3 of 3 test files",
+        "skore: 6 kills reused, 2 mutants ran, dry run reused for 3 of 3 test files",
+      ])
+    },
+  )
+
+  it(
+    "reuses and keeps nothing, and runs the whole dry run, where a file of the mutation config cannot be read",
+    { timeout: 240_000 },
+    () => {
+      const dir = project(FILES, true)
+      config(dir, { label: LABEL, store: ".store", inputs: ["missing.json"] })
+      tests(dir)
+      stryker(dir)
+      const second = stryker(dir)
+      expect(second.dry).toEqual(["math", "quad", "sub"])
+      expect(second.outcomes).toEqual(FIRST)
+      expect(second.line).toBe(
+        "skore: 0 kills reused, 8 mutants ran, dry run reused for 0 of 3 test files — no kill reused: cannot read missing.json, which the mutation config is made of",
+      )
+      expect(existsSync(join(dir, ".store", "kills"))).toBe(false)
+      expect(existsSync(join(dir, ".store", "dry-runs"))).toBe(false)
     },
   )
 

@@ -3,6 +3,25 @@
 What changed in each version of `@tiniestfox/skore`, newest first. `README.md` says how
 each part works today.
 
+## Unreleased
+
+- **A kill depends on the mutation config.** Each kill, timeout and dry-run part is kept
+  under a key that holds every file of the config Stryker runs vitest with, byte for byte: the
+  Stryker config file, the Vitest config file and every file it imports, and each file its
+  `setupFiles` and `globalSetup` name. An edit to any of them reruns every mutant, and
+  reverting it finds the earlier results again. Where the plugin cannot read those files, it
+  reuses and keeps nothing, and its closing line says why.
+- **`skore.inputs`** lists more files of the mutation config, from the directory Stryker runs
+  in.
+- **`skore.env`** names environment variables whose values a kill, a timeout or a dry-run
+  part was made under. A run reuses only what was made under the values it has, while still
+  reading the prints of the one skore run under `skore.label`.
+- The README gives a pattern for mutation runs over code that caches answers: fix the file
+  order, and clear the caches in a setup file or isolate the files that use them.
+
+The kill, timeout and dry-run records kept by 0.4.0 are not read, so the first mutation run
+after the upgrade reruns every mutant and the whole dry run once.
+
 ## 0.4.0 — 2026-12-21
 
 The Stryker plugin reuses more of a mutation run's results, and says why it reran the rest.
