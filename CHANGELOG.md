@@ -3,7 +3,7 @@
 What changed in each version of `@tiniestfox/skore`, newest first. `README.md` says how
 each part works today.
 
-## Unreleased
+## 0.5.0 — 2026-12-22
 
 Records travel between clones and machines through a git remote, so a sandbox on its own
 branch starts from what CI and other machines already proved.
@@ -14,34 +14,34 @@ branch starts from what CI and other machines already proved.
   and unit proofs and passes under `refs/skore/trees/<tree>`. A publish merges what the
   remote held, never forces, and keeps 10 prints per test file. A remote that cannot be
   reached costs at most 10 seconds and one line on stderr, and the run keeps its own exit
-  code.
+  code. (#16)
 - **`skore.sync`** in the Stryker config names the remote the `skore` reporter publishes the
-  mutation run's kill, timeout and dry-run records to when the run ends.
+  mutation run's kill, timeout and dry-run records to when the run ends. (#16)
 - **A machine with `CI` set skips only on prints such machines made.** Each print records
   it, and a machine with `CI` set fetches only those. A print kept by 0.4.0 counts as made
-  without `CI`, so a CI machine that keeps its store between jobs runs such files once more.
+  without `CI`, so a CI machine that keeps its store between jobs runs such files once more. (#16)
 - **Breaking: `skore proofs publish | read | fetch` is removed,** with `--prints-from`.
-  `--sync` replaces them. The refs under `refs/passes/` they pushed are no longer read.
+  `--sync` replaces them. The refs under `refs/passes/` they pushed are no longer read. (#16)
 - **Stryker's dry run is reused per test file under vitest's `isolate: false` too**, where
   it ran whole before. An unchanged test file is reused unless a test file that ran before
   it, and reached a mutated file it also loads, has changed. With Stryker's `ignoreStatic`
   on, what a test file reached outside its tests counts too. A partial dry run that errs
   or fails a test is discarded, and the whole dry run runs. Test files that affect each
   other through a global, a callback or a module's variable can still leave a mutant
-  reported as survived or uncovered that a whole dry run would have led Stryker to kill.
+  reported as survived or uncovered that a whole dry run would have led Stryker to kill. (#17)
 - **A kill depends on the mutation config.** Each kill, timeout and dry-run part is kept
   under a key that holds every file of the config Stryker runs vitest with, byte for byte: the
   Stryker config file, the Vitest config file and every file it imports, and each file its
   `setupFiles` and `globalSetup` name. An edit to any of them reruns every mutant, and
-  reverting it finds the earlier results again. Where the plugin cannot read those files, it
-  reuses and keeps nothing, and its closing line says why.
+  reverting it finds the earlier results again. Where the plugin cannot read those files, or
+  one changed since the run started, it reuses and keeps nothing, and its closing line says why. (#15)
 - **`skore.inputs`** lists more files of the mutation config, from the directory Stryker runs
-  in.
+  in. (#15)
 - **`skore.env`** names environment variables whose values a kill, a timeout or a dry-run
   part was made under. A run reuses only what was made under the values it has, while still
-  reading the prints of the one skore run under `skore.label`.
+  reading the prints of the one skore run under `skore.label`. (#15)
 - The README gives a pattern for mutation runs over code that caches answers: fix the file
-  order, and clear the caches in a setup file or isolate the files that use them.
+  order, and clear the caches in a setup file or isolate the files that use them. (#15)
 
 The kill, timeout and dry-run records kept by 0.4.0 are not read, so the first mutation run
 after the upgrade reruns every mutant and the whole dry run once.

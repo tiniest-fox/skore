@@ -80,7 +80,7 @@ made where `CI` was not set.
 ```
 --label <name>         what units and prints are kept under (default: the stage's own label)
 --explain              after the run, say why each test file that ran had to
---seal <tool>          a tool a test may run in a directory it made and still be printed
+--seal <tool>          a tool a test may run in a directory it made and still be printed; repeatable
 --no-prints            record nothing, and skip on no print
 --no-units             keep no unit proofs
 --no-pass-cache        run every unclaimed stage, even on a tree it passed on
@@ -155,7 +155,7 @@ once more; if that fails too, it gives up until the next run.
 Syncing never fails a run. Each git call is given 10 seconds, so a remote that cannot be
 reached, does not answer or refuses the push costs at most that. The run says so in one line
 on stderr, and ends with its own exit code. A run that could not fetch does not publish
-either.
+either, and a run outside git does neither.
 
 ```
 skore: did not sync with origin: git ls-remote took longer than 10s
@@ -234,9 +234,9 @@ file of it byte for byte:
   depends on, such as a fixture a setup file reads.
 
 An edit to any of them reruns every mutant and the whole dry run, and reverting the edit
-finds the earlier results again. Where the plugin cannot read one of those files, or the
-Vitest instance does not name them, it reuses and keeps nothing, runs the whole dry run, and
-its closing line says why.
+finds the earlier results again. Where the plugin cannot read one of those files, one of
+them changed since the run started, or the Vitest instance does not name them, it reuses and
+keeps nothing, runs the whole dry run, and its closing line says why.
 
 The plugin follows no file past that list. An option given on Stryker's command line rather
 than in its config file, a file a JavaScript Stryker config imports, and a file a setup file
