@@ -80,9 +80,9 @@ The list comes after the `--explain` report. It counts every test file under the
 whose print holds once the run ends, whether the test file ran or was skipped, so a test file
 with no print is missing from it; RSpec spec files never have one. A file counts where a test
 file depends on its contents, so a fixture a test reads can appear. A file under
-`node_modules` or outside the checkout never does, and a test file does not count toward
-itself. Files behind every counted test file are counted in the second line and not listed.
-Files with equal counts are in path order.
+`node_modules` or outside the directory the run starts in never does, and a test file does not
+count toward itself. Files behind every counted test file are counted in the second line and
+not listed. Files with equal counts are in path order.
 
 The pass line says how many skipped files only a print vouched for:
 `✓ pnpm test — test files: 1 ran, 2 already proven (2 by print)`.

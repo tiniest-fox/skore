@@ -270,6 +270,7 @@
               Its records are kept under a label.
               <a class="optlink" href="#opt-related"><code>--related</code></a
               >, <a class="optlink" href="#opt-explain"><code>--explain</code></a
+              >, <a class="optlink" href="#opt-top"><code>--top</code></a
               >, <a class="optlink" href="#opt-seal"><code>--seal</code></a> and
               <a class="optlink" href="#opt-label"><code>--label</code></a> apply to it, and
               <a class="optlink" href="#opt-keep-going"><code>--keep-going</code></a> runs it after
@@ -309,7 +310,8 @@
               <a class="optlink" href="#opt-keep-going"><code>--keep-going</code></a> runs it after
               a failure. <a class="optlink" href="#opt-explain"><code>--explain</code></a> names
               each spec file that ran, and says it keeps no print.
-              <a class="optlink" href="#opt-related"><code>--related</code></a> and
+              <a class="optlink" href="#opt-related"><code>--related</code></a
+              >, <a class="optlink" href="#opt-top"><code>--top</code></a> and
               <a class="optlink" href="#opt-seal"><code>--seal</code></a> do not apply to it.
             </li>
             <li>
@@ -334,6 +336,7 @@
               The recording hook does not load into it.
               <a class="optlink" href="#opt-related"><code>--related</code></a
               >, <a class="optlink" href="#opt-explain"><code>--explain</code></a
+              >, <a class="optlink" href="#opt-top"><code>--top</code></a
               >, <a class="optlink" href="#opt-seal"><code>--seal</code></a> and
               <a class="optlink" href="#opt-label"><code>--label</code></a> do not apply to it, and
               <a class="optlink" href="#opt-keep-going"><code>--keep-going</code></a> does not run
@@ -465,8 +468,8 @@
             </li>
             <li>
               A file counts where a test file depends on its contents, so a fixture a test reads can
-              appear. A file under node_modules or outside the checkout never does, and a test file
-              does not count toward itself.
+              appear. A file under node_modules or outside the directory the run starts in never
+              does, and a test file does not count toward itself.
             </li>
             <li>
               Files behind every counted test file are counted in the second line and not listed.

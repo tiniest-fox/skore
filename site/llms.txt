@@ -73,7 +73,7 @@ vitest: test file by test file. The vitest plugin claims a stage whose text star
 - It runs the project's own vitest, 4 or 5, resolved from the package's directory, through vitest's Node API. It runs once, never in watch mode.
 - It leaves every test file already proven out of the suite, and keeps a unit proof for each file the moment that file passes.
 - The recording hook loads into every Node process of the stage and makes a print for each test file, so a test file is skipped on a changed tree too. skore lists its own setup file first in each vitest project's setupFiles, which tells the hook where each test file starts and ends.
-- Its records are kept under a label. `--related`, `--explain`, `--seal` and `--label` apply to it, and `--keep-going` runs it after a failure.
+- Its records are kept under a label. `--related`, `--explain`, `--top`, `--seal` and `--label` apply to it, and `--keep-going` runs it after a failure.
 - A reporter the command names still runs, beside skore's own.
 
 RSpec: spec file by spec file, on the same tree only. The rspec plugin claims a stage whose text starts with rspec or bundle exec rspec: `skore -- bundle exec rspec`. A stage that starts RSpec any other way, such as bin/rspec or rake spec, is not claimed, and neither is one that passes --bisect.
@@ -82,14 +82,14 @@ RSpec: spec file by spec file, on the same tree only. The rspec plugin claims a 
 - That file takes every spec file already proven out of RSpec's files to run. Where every file is proven, RSpec ends before it loads any spec file.
 - It keeps a unit proof for each spec file the moment every example RSpec ran in it has passed. A file with a failing, pending or skipped example, or a hook that failed outside an example, is not proven, and neither is a file that failed to load or a dry run.
 - It keeps no prints: the recording hook loads only into Node, so any change to the tree runs every spec file again.
-- Its records are kept under a label, which leaves out --format, --out and the color options, and keeps --seed, --order, --tag and the files. `--label` applies to it, and `--keep-going` runs it after a failure. `--explain` names each spec file that ran, and says it keeps no print. `--related` and `--seal` do not apply to it.
+- Its records are kept under a label, which leaves out --format, --out and the color options, and keeps --seed, --order, --tag and the files. `--label` applies to it, and `--keep-going` runs it after a failure. `--explain` names each spec file that ran, and says it keeps no print. `--related`, `--top` and `--seal` do not apply to it.
 - It prints the same lines as the vitest plugin, with spec files in place of test files. A failure prints what RSpec printed, less its timing line.
 
 Any other runner: the whole stage. A stage no plugin claims runs as written in its directory, with the package's and the root's node_modules/.bin on PATH.
 
 - It keeps a pass when it passes, under the tree, the stage's directory and command, the platform. On this exact tree it is skipped whole; on any other tree it runs whole.
 - It keeps no unit proofs and no prints, so a run that fails or is killed keeps nothing of it, and any change to the tree runs every one of its tests again.
-- The recording hook does not load into it. `--related`, `--explain`, `--seal` and `--label` do not apply to it, and `--keep-going` does not run it after a failure.
+- The recording hook does not load into it. `--related`, `--explain`, `--top`, `--seal` and `--label` do not apply to it, and `--keep-going` does not run it after a failure.
 - `--parallel` starts consecutive ones together, and `--no-pass-cache` runs it on every tree.
 
 ### What it prints
@@ -181,7 +181,7 @@ Ask which test files ran, and why each one had to.
 `--top <n>`: after the run, list the <n> files the most test files depend on. The list comes after the `--explain` report. <n> is a whole number of 1 or more.
 
 - It counts every test file under the run's labels whose print holds once the run ends, whether the test file ran or was skipped. A test file with no print is missing from it. RSpec spec files never have one.
-- A file counts where a test file depends on its contents, so a fixture a test reads can appear. A file under node_modules or outside the checkout never does, and a test file does not count toward itself.
+- A file counts where a test file depends on its contents, so a fixture a test reads can appear. A file under node_modules or outside the directory the run starts in never does, and a test file does not count toward itself.
 - Files behind every counted test file are counted in the second line and not listed. Files with equal counts are in path order.
 - Where no test file has a print, as under `--no-prints`, it says so in one line.
 
