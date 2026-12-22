@@ -33,8 +33,8 @@ branch starts from what CI and other machines already proved.
   under a key that holds every file of the config Stryker runs vitest with, byte for byte: the
   Stryker config file, the Vitest config file and every file it imports, and each file its
   `setupFiles` and `globalSetup` name. An edit to any of them reruns every mutant, and
-  reverting it finds the earlier results again. Where the plugin cannot read those files, it
-  reuses and keeps nothing, and its closing line says why.
+  reverting it finds the earlier results again. Where the plugin cannot read those files, or
+  one changed since the run started, it reuses and keeps nothing, and its closing line says why.
 - **`skore.inputs`** lists more files of the mutation config, from the directory Stryker runs
   in.
 - **`skore.env`** names environment variables whose values a kill, a timeout or a dry-run
