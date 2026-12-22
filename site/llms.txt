@@ -9,7 +9,7 @@ It was extracted from Orkestra's check caching so it can run without Orkestra: t
 - README: https://github.com/tiniest-fox/skore#readme
 - llms.txt: https://skore.tiniestfox.com/llms.txt
 
-Tasks: 1. Run it · 2. Find out why a file ran · 3. Share proofs with CI · 4. Run only the related tests · 5. Keep two commands' records apart, or together · 6. Turn recording off · 7. Know when it can be wrong · 8. Reuse Stryker's kills. Every option, A to Z, is at the end.
+Tasks: 1. Run it · 2. Find out why a file ran · 3. Share records between machines · 4. Run only the related tests · 5. Keep two commands' records apart, or together · 6. Turn recording off · 7. Know when it can be wrong · 8. Reuse Stryker's kills. Every option, A to Z, is at the end.
 
 ## Glossary
 
@@ -53,7 +53,6 @@ The whole synopsis:
     skore [options] <command>…
     skore [options] -- <word>…
     skore changed [--select <file>] [--since-tree <tree>] [--base <commit>]
-    skore proofs publish|read|fetch [--prints-from <tree>] [options] <command>…
 
 ### What it runs
 
@@ -193,30 +192,26 @@ An `sh` or `bash` the test starts, through `exec`, `shell:` or `-c`, is judged b
 
 Options: --explain, --seal <tool>
 
-## 3. Share proofs with CI
+## 3. Share records between machines
 
-Let CI skip what a laptop already proved.
+Let CI, sandboxes and other clones skip what another machine already proved.
 
-Records stay on the machine that made them. To let CI skip what a laptop proved, publish them with the commit and fetch them on CI before the run.
+The store is shared only by the worktrees of one clone. To share records between machines, name a git remote in the committed test command. Syncing is off without it.
 
-    # after the commit
-    $ skore proofs publish 'pnpm test'
-    # on CI
-    $ skore proofs fetch --prints-from <head tree> 'pnpm test'
-    # on CI, after the fetch
-    $ skore 'pnpm test'
+    $ skore --sync origin 'pnpm test'
 
-- Each proofs command takes the run's command, so it finds the records under the same labels.
-- publish refuses while anything is uncommitted, and pushes to origin under refs/passes/<HEAD^{tree}>.
-- fetch takes the unit proofs published for HEAD's tree, and the prints beside them.
-- fetch --prints-from <tree> takes the prints from that tree, such as the pull request's head, rather than from HEAD's.
+- Before the run, `--sync <remote>` fetches from the remote the prints under the run's labels, and the unit proofs and passes of the tree it is about to run.
+- After the run, whatever its exit code, it publishes what the run kept: the merge of what the remote held and what the store holds. A push is never forced.
+- Prints, with Stryker's kill and dry-run records, travel under refs/skore/prints/<print key>/trusting, or /skeptical where CI is set. Unit proofs and passes travel under refs/skore/trees/<tree>.
+- A machine where CI is set fetches only skeptical prints, and skips only on prints that a machine with CI set made. Unit proofs and passes carry no mark: a machine where CI is set skips on the tree ref that a laptop on the same platform published for the same tree. The mark guards against accidents only: anyone who can push to the remote can write either ref.
+- A print ref keeps the 10 prints of each test file most recently published. Where another machine pushed first, the publish fetches again, merges, and pushes once more.
 - A print is used only on a machine with the same OS and architecture, and a unit proof only on the same platform (or the same OS, under --across os), so records from a macOS laptop skip nothing on a Linux runner.
 
-### Read what was published
+### When the remote cannot be reached
 
-`proofs read` prints the test files proven in what was published for HEAD's tree, one per line, for this run's labels and this machine's platform. It changes nothing.
+Syncing never fails a run. Each git call is given 10 seconds, so a remote that cannot be reached, does not answer or refuses the push costs at most that. The run says so in one line on stderr, and ends with its own exit code. A run that could not fetch does not publish either.
 
-    $ skore proofs read 'pnpm test'
+    skore: did not sync with origin: git ls-remote took longer than 10s
 
 ### Across platforms
 
@@ -224,7 +219,7 @@ Unit proofs and passes are kept under the platform. `--across platform|os`: what
 
     $ skore --across os 'pnpm test'
 
-Options: --across platform|os
+Options: --sync <remote>, --across platform|os
 
 ## 4. Run only the related tests
 
@@ -310,7 +305,7 @@ The hook does not record them, so a test whose result depends on one of them can
 
 ### Some inputs are only assumed.
 
-Such as "the installed packages are what the lockfile says". A print names each assumption it relies on, and a machine where CI is set uses no print that names one.
+Such as "the installed packages are what the lockfile says". A print names each assumption it relies on, and a machine where CI is set uses no print that names one, and no print that a machine without CI set made.
 
 A tool given `--seal` may run in a directory the test made, and the test is still printed.
 
@@ -353,12 +348,13 @@ In stryker.config.json:
 - skore.seal lists the tools that run's `--seal` names, and skore.store is its `--store`, from skore.root. Each must match, or no print is found.
 - skore.root is the directory that skore run started in, from the directory Stryker runs in; by default, the same one. skore names test files from the directory its run starts in, so a run started at a workspace's root matches no test file of a Stryker run in one of its packages until skore.root names it: "root": "../.." in packages/domain.
 - skore.explain, set to true, has the skore reporter say why each mutant that ran was not reused.
+- skore.sync names a git remote, as `--sync` does: the skore reporter publishes the run's kills, timeouts and dry-run parts to it when the run ends, for a `--sync` run on another machine to fetch.
 - Every kill, timeout and dry-run part also depends on the mutation config, each file of it byte for byte: the Stryker config file, the Vitest config file each vitest project was loaded from, as vitest.configFile names it, and every file that config imports, each file its setupFiles and globalSetup name, and each file skore.inputs lists. A print says nothing of that config, since the skore run loaded its own. An edit to any of those files reruns every mutant and the whole dry run, and reverting the edit finds the earlier results again. Where the plugin cannot read one of them, or the Vitest instance does not name them, it reuses and keeps nothing, runs the whole dry run, and says why.
 - skore.inputs lists more files of the mutation config, from the directory Stryker runs in: anything else the run depends on, such as a fixture a setup file reads.
 - The plugin follows no file past that list. An option given on Stryker's command line rather than in its config file, a file a JavaScript Stryker config imports, and a file a setup file imports are not part of the mutation config, so an edit to one reuses the earlier results: list such a file in skore.inputs, and keep such an option in the Stryker config file.
 - skore.env names environment variables, which skore does not otherwise record, whose values a kill, a timeout or a dry-run part was made under: "env": ["TEST_LEVEL"]. Each is reused only by a run where every named variable has the value it had, and an unset variable differs from an empty one. The prints still come from the one skore run under skore.label, so a mutation run at TEST_LEVEL=standard and one at quick read the same prints and keep their results apart.
 - A coverageAnalysis other than perTest runs every mutant and the whole dry run.
-- Kills, timeouts and each test file's part of the dry run are kept in the store, beside the prints, under a key made of the prints' key, the mutation config and the skore.env values, so every worktree with the same config shares them. Stryker's main process times a mutant out by ending its worker, so the skore reporter keeps each timeout: list it to have timeouts reused.
+- Kills, timeouts and each test file's part of the dry run are kept in the store, beside the prints, under a key made of the prints' key, the mutation config and the skore.env values, so every worktree with the same config shares them, and `--sync` carries them with the prints. Stryker's main process times a mutant out by ending its worker, so the skore reporter keeps each timeout: list it to have timeouts reused.
 - Under vitest's isolate: false, per-test coverage shifts with the order the test files run in, since a file can reach a mutant only because a file before it in the same worker loaded the module. Adding a test file can reorder the files after it. A kill survives that while its killers still reach the mutant; a timeout runs again. The dry run runs whole, and nothing of it is kept; so does the dry run of a project whose Vitest instance or instrumented files the plugin cannot read, or whose mutated files are not in the directory the plugin takes as Stryker's.
 - Order matters most for code that caches answers in a module, such as a rule that memoizes a time-zone offset: the first test to call it fills the cache and reaches the mutant, and every later test reads the cache. Fix the order of the files with a vitest sequence.sequencer whose sort orders them by path. Then, in a setup file, clear those caches before each test file, or run the files that use them in a vitest project with isolate: true. The setup file is part of the mutation config, so an edit to it reruns what it could affect.
 - Stryker's static coverage, the mutants a module reaches as it loads, is not split by test file: each kept part holds the static coverage of its whole run, and the plugin takes the union. A stale entry has Stryker run a mutant as static, against every test, where it would otherwise have been left as uncovered.
@@ -381,7 +377,7 @@ With skore.explain, it then names each mutant that ran and why its result was no
 --across platform|os
     What unit proofs and passes may cross.
     default: platform
-    task: Share proofs with CI
+    task: Share records between machines
 
 --base <commit>
     The commit the branch was cut from, for --related and skore changed.
@@ -428,11 +424,6 @@ With skore.explain, it then names each mutant that ran and why its result was no
     default: —
     task: Run it
 
---prints-from <tree>
-    For skore proofs fetch: take the prints from this tree rather than from HEAD's.
-    default: HEAD's tree
-    task: Share proofs with CI
-
 --related
     Run only the test files related to what changed since the last pass.
     default: —
@@ -457,3 +448,8 @@ With skore.explain, it then names each mutant that ran and why its result was no
     Where records are kept.
     default: <git common dir>/skore (outside git, node_modules/.cache/skore)
     task: Keep two commands' records apart, or together
+
+--sync <remote>
+    Fetch records from this git remote before the run, and publish them to it after.
+    default: no syncing
+    task: Share records between machines

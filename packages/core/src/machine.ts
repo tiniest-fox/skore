@@ -1,6 +1,7 @@
 // Whose machine a key names, and whether it trusts what a print assumes.
 
 import { trustsOn } from "./recording/trust.ts"
+import type { Mark } from "./recording/types.ts"
 
 export interface Machine {
   readonly platform: string
@@ -26,3 +27,6 @@ export type Across = (typeof ACROSS)[number]
 /** The part of a key that names the machine, under `across`. */
 export const platformPart = (machine: Machine, across: Across): string =>
   across === "os" ? machine.platform : `${machine.platform} ${machine.arch}`
+
+/** The mark of a print `machine` makes: see `Mark`. */
+export const markOf = (machine: Machine): Mark => (machine.trusts ? "trusting" : "skeptical")

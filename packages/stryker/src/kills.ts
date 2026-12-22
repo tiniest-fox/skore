@@ -30,6 +30,8 @@ export interface SkoreOptions {
   readonly root: string | undefined
   /** Whether the reporter says why each mutant that ran was not reused. */
   readonly explain: boolean
+  /** The git remote the reporter publishes the records under the label's print key to, as `--sync` names it. */
+  readonly sync: string | undefined
   /** The environment variables whose values a kill, a timeout or a dry-run part was made under. */
   readonly env: readonly string[]
   /** Files the mutation config depends on beyond those the plugin finds, from Stryker's directory. */
@@ -59,6 +61,7 @@ export const skoreOptionsOf = (options: Configured): SkoreOptions => {
     store: stringOf(field("store")),
     root: stringOf(field("root")),
     explain: field("explain") === true,
+    sync: stringOf(field("sync")),
     env: list("env"),
     inputs: list("inputs"),
   }
