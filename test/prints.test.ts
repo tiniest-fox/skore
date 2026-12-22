@@ -4,7 +4,16 @@
 // pass line gives.
 
 import { spawnSync } from "node:child_process"
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 import { skore, project } from "./support/project.ts"
@@ -65,6 +74,39 @@ describe("skore, skipping test files", () => {
     // A file a test reads off disk is an input whole.
     edit(dir, "data.json", "3", "3 ")
     expect(counts(run().stdout)).toBe("1 ran, 2 already proven (2 by print)")
+  })
+
+  it("holds a print whatever Vitest's own token file says, and reads any other file of that name", () => {
+    const token = ".vitest-secret-token"
+    const dir = project(
+      {
+        ...FILES,
+        "vitest.config.js": `import { readFileSync } from "node:fs"
+readFileSync("vitest/${token}", "utf8")
+export default { test: { include: ["*.test.js"] } }
+`,
+        [`vitest/${token}`]: "the project's own\n",
+      },
+      true,
+    )
+    // Where vitest keeps the token on Linux: one random value for each machine.
+    const data = realpathSync(mkdtempSync(join(tmpdir(), "skore-data-")))
+    const kept = join(data, "vitest", token)
+    const run = () =>
+      counts(skore(dir, ["--no-units", "--", "vitest", "run"], { XDG_DATA_HOME: data }).stdout)
+    mkdirSync(join(data, "vitest"))
+    writeFileSync(kept, "one machine\n")
+    expect(run()).toBe("3 ran, 0 already proven")
+
+    writeFileSync(kept, "another machine\n")
+    expect(run()).toBe("0 ran, 3 already proven (3 by print)")
+    rmSync(kept)
+    expect(run()).toBe("0 ran, 3 already proven (3 by print)")
+
+    edit(dir, "data.json", "3", "3 ")
+    expect(run()).toBe("1 ran, 2 already proven (2 by print)")
+    edit(dir, `vitest/${token}`, "own", "own, edited")
+    expect(run()).toBe("3 ran, 0 already proven")
   })
 
   it("uses no print that leans on an assumption where CI is set", () => {

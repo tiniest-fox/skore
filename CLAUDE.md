@@ -9,8 +9,14 @@ same code. `README.md` says what it does; read it first.
 **`pnpm verify` must pass with zero warnings.** It is `fmt:check → check → lint → knip →
 test`. Nothing is complete until it has been run — not paraphrased, not assumed. A change
 to a path, an import of a dependency, or `build.ts` also runs `pnpm test:packed`. Under
-Orkestra, the `verify` check (`.orkestra/checks/verify.sh`) runs both through this
-checkout's own skore.
+Orkestra, the `verify` check (`.orkestra/checks/verify.sh`) runs both.
+
+**Both run through this checkout's own skore, with `--sync origin`.** They skip what this or
+another machine already proved, and publish what they prove to the public repository: paths
+under your home directory, and the text of source files you have not pushed. `pnpm
+verify:full` and `pnpm test:packed:full` run everything, without skore, and publish nothing.
+On GitHub, pull requests run the first pair and only fetch; `main` and the release run the
+`:full` pair, so a file skore wrongly skipped shows there.
 
 **Never change `../orkestra` from here.** A change Orkestra needs is its own piece of work
 in that repository.

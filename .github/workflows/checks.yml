@@ -1,8 +1,15 @@
-# Runs the whole check chain on a clean machine: `pnpm verify`, then the flow tests against
-# the packed package. Every test file runs on
-# every run; nothing is skipped on an earlier pass.
+# Runs the whole check chain on a clean machine: `verify`, then the flow tests against the
+# packed package.
 #
-# Nothing here needs a secret.
+# A push to `main` and a manual run use the `:full` scripts, which run every test file with no
+# skore in between: a full run is what catches skore wrongly skipping a file. A pull request
+# goes through this checkout's own skore with `--sync origin`, so it skips what a sandbox or a
+# laptop on this platform proved on exactly these files. `CI` is set here, so it uses none of
+# their prints: on a tree nobody has run, every test file runs.
+#
+# Nothing here needs a secret. The token only reads, so a pull request fetches skore's records
+# and publishes none: where it has something new to publish, skore says in one line that it
+# did not sync, and the run goes on.
 name: checks
 
 on:
@@ -43,10 +50,16 @@ jobs:
       - name: List the temp directory
         run: ls -A "${TMPDIR:-/tmp}" | sort > "$RUNNER_TEMP/tmp-before"
 
-      - run: pnpm verify
+      # Each pair ends with the flows again, against the package as npm installs it.
+      - if: github.event_name == 'pull_request'
+        run: pnpm verify
+      - if: github.event_name == 'pull_request'
+        run: pnpm test:packed
 
-      # The flows again, against the package as npm installs it.
-      - run: pnpm test:packed
+      - if: github.event_name != 'pull_request'
+        run: pnpm verify:full
+      - if: github.event_name != 'pull_request'
+        run: pnpm test:packed:full
 
       # Kept there on purpose, and so not a leak: `node-compile-cache`, Node's own, which
       # vitest and knip turn on; and `pnpm-dir-locks-<uid>`, where pnpm itself keeps locks.
