@@ -21,7 +21,7 @@ export const REPO = fileURLToPath(new URL("../..", import.meta.url))
  * The CLI the flows run: the source, or the published package's where
  * `SKORE_TEST_CLI` names it (`pnpm test:packed`).
  */
-const CLI = process.env["SKORE_TEST_CLI"] ?? join(REPO, "packages", "cli", "bin", "skore.js")
+export const CLI = process.env["SKORE_TEST_CLI"] ?? join(REPO, "packages", "cli", "bin", "skore.js")
 
 /**
  * `dir`'s `node_modules` as a real directory holding a link to each entry of this

@@ -179,7 +179,9 @@ export const decodePrint: Decoder<Print> = (v) => {
   const inputs = arrayOf(input)(v["inputs"])
   const assumes = optional(arrayOf(assumption), v["assumes"])
   if (unit === undefined || inputs === undefined || assumes === FAILED) return undefined
-  return { unit, inputs, ...(assumes === undefined ? {} : { assumes }) }
+  // Any other mark, or none, is a trusting machine's: the weaker claim.
+  const made = v["made"] === "skeptical" ? { made: "skeptical" as const } : {}
+  return { unit, inputs, ...(assumes === undefined ? {} : { assumes }), ...made }
 }
 
 /** JSON text decoded, or `undefined` where it does not parse or does not fit. */

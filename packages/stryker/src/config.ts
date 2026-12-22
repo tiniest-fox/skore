@@ -156,5 +156,6 @@ export const recordKeyOf = (o: {
     files.toSorted(([a = ""], [b = ""]) => (a < b ? -1 : a > b ? 1 : 0)),
     envOf(skore.env, o.env),
   ])
-  return { records: createHash("sha256").update(made).digest("hex") }
+  // Under the print key, so `skore --sync` carries the records in that key's print ref.
+  return { records: `${o.printKey}/${createHash("sha256").update(made).digest("hex")}` }
 }

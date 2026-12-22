@@ -71,7 +71,9 @@ The pass line says how many skipped files only a print vouched for:
 
 Some inputs can only be assumed, such as "the installed packages are what the lockfile
 says". A print names each assumption it relies on, and a machine where `CI` is set uses no
-print that names one.
+print that names one. Such a machine also uses only prints that a machine with `CI` set made:
+each print records which kind of machine made it, and a print without that record counts as
+made where `CI` was not set.
 
 ## Options
 
@@ -91,6 +93,7 @@ print that names one.
 --parallel             start consecutive unclaimed stages together
 --keep-going           run every claimed stage after a failure
 --store <dir>          where records are kept (default: <git common dir>/skore)
+--sync <remote>        fetch records from this git remote before the run, and publish them to it after
 ```
 
 Each claimed stage keeps its records under a **label**. By default the label is the plugin,
@@ -113,23 +116,50 @@ nothing. It takes `--select`, `--since-tree` and `--base`, but no command; witho
 skore changed --base origin/main
 ```
 
-## CI
+## Sharing records
 
-Records stay on the machine that made them. To let CI skip what a laptop proved, publish
-them with the commit and fetch them on CI before the run:
+The store is shared only by the worktrees of one clone. To share records between clones
+and machines, such as CI, sandboxes and other laptops, name a git remote in the committed
+test command:
 
 ```bash
-skore proofs publish 'pnpm test'                         # after the commit
-skore proofs fetch --prints-from <head tree> 'pnpm test' # on CI
-skore 'pnpm test'
+skore --sync origin 'pnpm test'
 ```
 
-Each `proofs` command takes the run's command, so it finds the records under the same
-labels. `publish` refuses while anything is uncommitted, and pushes to `origin` under
-`refs/passes/<HEAD^{tree}>`. `fetch` takes the unit proofs published for `HEAD`'s tree and
-the prints beside them; `--prints-from <tree>` takes the prints from that tree instead, such
-as the pull request's head, since a print holds on any tree. `read` prints the test files
-published as proven for `HEAD`'s tree under the run's labels, and changes nothing.
+Before the run, skore fetches from the remote the prints under the run's labels, and the
+unit proofs and passes of the tree it is about to run. After the run, whatever its exit
+code, it publishes what it kept: the merge of what the remote held and what the store
+holds. So a branch in a fresh sandbox skips every test file its changes did not reach, on
+the prints CI made on `main`, and a tree that already ran somewhere skips whole. Syncing is
+off without `--sync`.
+
+The records travel as git refs, each a commit pushed without force:
+
+| Ref                                       | What it holds                                                                          |
+| ----------------------------------------- | -------------------------------------------------------------------------------------- |
+| `refs/skore/prints/<print key>/trusting`  | prints made where `CI` is not set, their texts, and Stryker's kill and dry-run records |
+| `refs/skore/prints/<print key>/skeptical` | the same, made where `CI` is set                                                       |
+| `refs/skore/trees/<tree>`                 | the unit proofs and passes of one tree                                                 |
+
+A machine where `CI` is set fetches only `skeptical` prints, so a print made on a laptop,
+perhaps by a skore under development, never decides what CI skips. Unit proofs and passes
+carry no mark: a machine where `CI` is set skips on the tree ref that a laptop on the same
+platform published for the same tree. The mark guards against accidents only: anyone who can
+push to the remote can write either ref.
+
+A print ref keeps the 10 prints of each test file most recently published; a print counts as
+published again whenever a publishing run makes it or skips on it. Tree refs are never
+trimmed. Where another machine pushed first, the publish fetches again, merges, and pushes
+once more; if that fails too, it gives up until the next run.
+
+Syncing never fails a run. Each git call is given 10 seconds, so a remote that cannot be
+reached, does not answer or refuses the push costs at most that. The run says so in one line
+on stderr, and ends with its own exit code. A run that could not fetch does not publish
+either.
+
+```
+skore: did not sync with origin: git ls-remote took longer than 10s
+```
 
 A print is used only on a machine with the same OS and architecture, and a unit proof only
 on the same platform (or the same OS, under `--across os`), so records from a macOS laptop
@@ -292,7 +322,9 @@ the plugin takes as Stryker's.
 
 Kill, timeout and dry-run records are kept in the store under a key made of the prints' key,
 the mutation config and the `skore.env` values, so every worktree with the same config shares
-them.
+them, and `skore --sync` carries them in the print ref. With `skore.sync`, the `skore`
+reporter publishes them to that remote when the run ends, so a later `skore --sync` run on
+another machine fetches them with the prints.
 
 | Option          | What it is                                                                                    |
 | --------------- | --------------------------------------------------------------------------------------------- |
@@ -301,6 +333,7 @@ them.
 | `skore.store`   | that run's `--store`, from `skore.root`                                                       |
 | `skore.root`    | the directory that run started in, from the directory Stryker runs in (default: the same one) |
 | `skore.explain` | `true` to have the `skore` reporter say why each mutant that ran was not reused               |
+| `skore.sync`    | the git remote the `skore` reporter publishes the run's records to when it ends               |
 | `skore.env`     | the environment variables whose values a kill, a timeout or a dry-run part was made under     |
 | `skore.inputs`  | more files of the mutation config, from the directory Stryker runs in                         |
 
@@ -334,11 +367,11 @@ apart:
 
 | Package          | Contents                                                                                                                                                                                                    |
 | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@skore/core`    | the recording hook, prints, the store, keys, the tree hash, sessions, and the plugin interfaces. No runtime dependencies.                                                                                   |
+| `@skore/core`    | the recording hook, prints, the store and its sync with a remote, keys, the tree hash, sessions, and the plugin interfaces. No runtime dependencies.                                                        |
 | `@skore/vitest`  | the vitest runner plugin: its setup file, the process that runs vitest through its Node API, the failure report, and `--related` selection.                                                                 |
 | `@skore/rspec`   | the RSpec runner plugin, and `rspec-units.rb`, the file it has the project's RSpec require. Unit proofs only.                                                                                               |
 | `@skore/stryker` | the Stryker plugins, shipped as `stryker.mjs`: the `skore` test runner, which wraps the project's vitest runner and reuses kills, timeouts and the dry run, and the `skore` reporter, which keeps timeouts. |
-| `skore`          | the CLI: the pnpm resolver, unclaimed stages, the run loop, and `proofs`.                                                                                                                                   |
+| `skore`          | the CLI: the pnpm resolver, unclaimed stages, and the run loop.                                                                                                                                             |
 
 There are two kinds of plugin:
 

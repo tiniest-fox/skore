@@ -14,7 +14,7 @@
 
 import { relative } from "node:path"
 import { passKey } from "@skore/core/keys"
-import type { Across } from "@skore/core/machine"
+import type { Across, Machine } from "@skore/core/machine"
 import type { Outcome, Related, RunnerPlugin, Stage } from "@skore/core/plugin"
 import { type Finished, type Session, startSession } from "@skore/core/session"
 import type { Store } from "@skore/core/store"
@@ -40,6 +40,16 @@ export interface RunOptions {
   /** Whether to say, after the run, why each test file that ran had to. */
   readonly explain: boolean
 }
+
+/** The key an unclaimed stage's pass on `tree` is kept under. */
+export const stagePassKey = (
+  root: string,
+  stage: Stage,
+  tree: string,
+  machine: Machine,
+  across: Across,
+): string =>
+  passKey({ tree, command: `${relative(root, stage.dir)}\n${stage.text}`, machine, across })
 
 /** A stage with the plugin that claims it, if one does. */
 interface Planned {
@@ -133,12 +143,7 @@ export const run = async (stages: readonly Stage[], options: RunOptions): Promis
   const runUnclaimed = async (stage: Stage): Promise<Outcome> => {
     const key =
       options.passCache && options.tree !== undefined
-        ? passKey({
-            tree: options.tree,
-            command: `${relative(options.root, stage.dir)}\n${stage.text}`,
-            machine: options.store.machine,
-            across: options.across,
-          })
+        ? stagePassKey(options.root, stage, options.tree, options.store.machine, options.across)
         : undefined
     if (key !== undefined && (await options.store.passed(key)))
       return { passed: true, text: `✓ ${stage.command} — passed on this tree before\n` }

@@ -26,7 +26,7 @@
             <a href="#why"><span class="num">2</span>Find out why a file ran</a>
           </li>
           <li>
-            <a href="#ci"><span class="num">3</span>Share proofs with CI</a>
+            <a href="#sync"><span class="num">3</span>Share records between machines</a>
           </li>
           <li>
             <a href="#related"><span class="num">4</span>Run only the related tests</a>
@@ -95,7 +95,7 @@
                 <a href="#why"><span class="num">2</span>Find out why a file ran</a>
               </li>
               <li>
-                <a href="#ci"><span class="num">3</span>Share proofs with CI</a>
+                <a href="#sync"><span class="num">3</span>Share records between machines</a>
               </li>
               <li>
                 <a href="#related"><span class="num">4</span>Run only the related tests</a>
@@ -220,7 +220,7 @@
           <p>The whole synopsis:</p>
           <pre
             class="term"
-          ><span class="ln">skore [options] &lt;command&gt;…</span><span class="ln">skore [options] -- &lt;word&gt;…</span><span class="ln">skore changed [--select &lt;file&gt;] [--since-tree &lt;tree&gt;] [--base &lt;commit&gt;]</span><span class="ln">skore proofs publish|read|fetch [--prints-from &lt;tree&gt;] [options] &lt;command&gt;…</span></pre>
+          ><span class="ln">skore [options] &lt;command&gt;…</span><span class="ln">skore [options] -- &lt;word&gt;…</span><span class="ln">skore changed [--select &lt;file&gt;] [--since-tree &lt;tree&gt;] [--base &lt;commit&gt;]</span></pre>
           <h3>What it runs</h3>
           <p>
             A resolver expands one command into stages: the pnpm resolver turns pnpm test into the
@@ -508,33 +508,44 @@
             </tbody>
           </table>
         </section>
-        <section id="ci">
-          <h2><span class="num">3</span>Share proofs with CI</h2>
-          <p class="goal">Let CI skip what a laptop already proved.</p>
+        <section id="sync">
+          <h2><span class="num">3</span>Share records between machines</h2>
+          <p class="goal">
+            Let CI, sandboxes and other clones skip what another machine already proved.
+          </p>
           <p>
-            Records stay on the machine that made them. To let CI skip what a laptop proved, publish
-            them with the commit and fetch them on CI before the run.
+            The store is shared only by the worktrees of one clone. To share records between
+            machines, name a git remote in the committed test command. Syncing is off without it.
           </p>
           <pre
             class="term"
-          ><span class="ln cm"># after the commit</span><span class="ln"><span class="prompt">$</span> skore proofs publish 'pnpm test'</span><span class="ln cm"># on CI</span><span class="ln"><span class="prompt">$</span> skore proofs fetch --prints-from &lt;head tree&gt; 'pnpm test'</span><span class="ln cm"># on CI, after the fetch</span><span class="ln"><span class="prompt">$</span> skore 'pnpm test'</span></pre>
+          ><span class="ln"><span class="prompt">$</span> skore --sync origin 'pnpm test'</span></pre>
           <ul>
             <li>
-              Each proofs command takes the run's command, so it finds the records under the same
-              labels.
+              Before the run,
+              <a class="optlink" href="#opt-sync"><code>--sync &lt;remote&gt;</code></a> fetches
+              from the remote the prints under the run's labels, and the unit proofs and passes of
+              the tree it is about to run.
             </li>
             <li>
-              publish refuses while anything is uncommitted, and pushes to origin under
-              refs/passes/&lt;HEAD^{tree}&gt;.
+              After the run, whatever its exit code, it publishes what the run kept: the merge of
+              what the remote held and what the store holds. A push is never forced.
             </li>
             <li>
-              fetch takes the unit proofs published for HEAD's tree, and the prints beside them.
+              Prints, with Stryker's kill and dry-run records, travel under
+              refs/skore/prints/&lt;print key&gt;/trusting, or /skeptical where CI is set. Unit
+              proofs and passes travel under refs/skore/trees/&lt;tree&gt;.
             </li>
             <li>
-              fetch
-              <a class="optlink" href="#opt-prints-from"><code>--prints-from &lt;tree&gt;</code></a>
-              takes the prints from that tree, such as the pull request's head, rather than from
-              HEAD's.
+              A machine where CI is set fetches only skeptical prints, and skips only on prints that
+              a machine with CI set made. Unit proofs and passes carry no mark: a machine where CI
+              is set skips on the tree ref that a laptop on the same platform published for the same
+              tree. The mark guards against accidents only: anyone who can push to the remote can
+              write either ref.
+            </li>
+            <li>
+              A print ref keeps the 10 prints of each test file most recently published. Where
+              another machine pushed first, the publish fetches again, merges, and pushes once more.
             </li>
             <li>
               A print is used only on a machine with the same OS and architecture, and a unit proof
@@ -543,15 +554,16 @@
               macOS laptop skip nothing on a Linux runner.
             </li>
           </ul>
-          <h3>Read what was published</h3>
+          <h3>When the remote cannot be reached</h3>
           <p>
-            <code>proofs read</code> prints the test files proven in what was published for HEAD's
-            tree, one per line, for this run's labels and this machine's platform. It changes
-            nothing.
+            Syncing never fails a run. Each git call is given 10 seconds, so a remote that cannot be
+            reached, does not answer or refuses the push costs at most that. The run says so in one
+            line on stderr, and ends with its own exit code. A run that could not fetch does not
+            publish either.
           </p>
           <pre
             class="term"
-          ><span class="ln"><span class="prompt">$</span> skore proofs read 'pnpm test'</span></pre>
+          ><span class="ln">skore: did not sync with origin: git ls-remote took longer than 10s</span></pre>
           <h3>Across platforms</h3>
           <p>
             Unit proofs and passes are kept under the platform.
@@ -565,6 +577,14 @@
           ><span class="ln"><span class="prompt">$</span> skore --across os 'pnpm test'</span></pre>
           <table class="opts" aria-label="Options used here">
             <tbody>
+              <tr>
+                <td>
+                  <a class="optlink" href="#opt-sync"><code>--sync &lt;remote&gt;</code></a>
+                </td>
+                <td>
+                  fetch records from this git remote before the run, and publish them to it after
+                </td>
+              </tr>
               <tr>
                 <td>
                   <a class="optlink" href="#opt-across"><code>--across platform|os</code></a>
@@ -793,7 +813,8 @@
           <h3>Some inputs are only assumed.</h3>
           <p>
             Such as "the installed packages are what the lockfile says". A print names each
-            assumption it relies on, and a machine where CI is set uses no print that names one.
+            assumption it relies on, and a machine where CI is set uses no print that names one, and
+            no print that a machine without CI set made.
           </p>
           <p>
             A tool given <a class="optlink" href="#opt-seal"><code>--seal</code></a> may run in a
@@ -930,6 +951,13 @@
               not reused.
             </li>
             <li>
+              skore.sync names a git remote, as
+              <a class="optlink" href="#opt-sync"><code>--sync</code></a> does: the skore reporter
+              publishes the run's kills, timeouts and dry-run parts to it when the run ends, for a
+              <a class="optlink" href="#opt-sync"><code>--sync</code></a> run on another machine to
+              fetch.
+            </li>
+            <li>
               Every kill, timeout and dry-run part also depends on the mutation config, each file of
               it byte for byte: the Stryker config file, the Vitest config file each vitest project
               was loaded from, as vitest.configFile names it, and every file that config imports,
@@ -963,9 +991,10 @@
             <li>
               Kills, timeouts and each test file's part of the dry run are kept in the store, beside
               the prints, under a key made of the prints' key, the mutation config and the skore.env
-              values, so every worktree with the same config shares them. Stryker's main process
-              times a mutant out by ending its worker, so the skore reporter keeps each timeout:
-              list it to have timeouts reused.
+              values, so every worktree with the same config shares them, and
+              <a class="optlink" href="#opt-sync"><code>--sync</code></a> carries them with the
+              prints. Stryker's main process times a mutant out by ending its worker, so the skore
+              reporter keeps each timeout: list it to have timeouts reused.
             </li>
             <li>
               Under vitest's isolate: false, per-test coverage shifts with the order the test files
@@ -1021,7 +1050,9 @@
             <h3>--across <span class="arg">platform|os</span></h3>
             <div>
               <p>What unit proofs and passes may cross.</p>
-              <p class="meta">default: platform · task: <a href="#ci">Share proofs with CI</a></p>
+              <p class="meta">
+                default: platform · task: <a href="#sync">Share records between machines</a>
+              </p>
             </div>
           </div>
           <div class="entry" id="opt-base">
@@ -1099,15 +1130,6 @@
               <p class="meta">default: — · task: <a href="#run">Run it</a></p>
             </div>
           </div>
-          <div class="entry" id="opt-prints-from">
-            <h3>--prints-from <span class="arg">&lt;tree&gt;</span></h3>
-            <div>
-              <p>For skore proofs fetch: take the prints from this tree rather than from HEAD's.</p>
-              <p class="meta">
-                default: HEAD's tree · task: <a href="#ci">Share proofs with CI</a>
-              </p>
-            </div>
-          </div>
           <div class="entry" id="opt-related">
             <h3>--related</h3>
             <div>
@@ -1166,6 +1188,17 @@
               <p class="meta">
                 default: &lt;git common dir&gt;/skore (outside git, node_modules/.cache/skore) ·
                 task: <a href="#labels">Keep two commands' records apart, or together</a>
+              </p>
+            </div>
+          </div>
+          <div class="entry" id="opt-sync">
+            <h3>--sync <span class="arg">&lt;remote&gt;</span></h3>
+            <div>
+              <p>
+                Fetch records from this git remote before the run, and publish them to it after.
+              </p>
+              <p class="meta">
+                default: no syncing · task: <a href="#sync">Share records between machines</a>
               </p>
             </div>
           </div>

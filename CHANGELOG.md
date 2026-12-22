@@ -5,6 +5,23 @@ each part works today.
 
 ## Unreleased
 
+Records travel between clones and machines through a git remote, so a sandbox on its own
+branch starts from what CI and other machines already proved.
+
+- **`--sync <remote>`** fetches the records a run reads from a git remote before the run,
+  and publishes what it keeps to that remote after the run, whatever its exit code. Prints,
+  with Stryker's kill and dry-run records, go under `refs/skore/prints/<print key>/<mark>`,
+  and unit proofs and passes under `refs/skore/trees/<tree>`. A publish merges what the
+  remote held, never forces, and keeps 10 prints per test file. A remote that cannot be
+  reached costs at most 10 seconds and one line on stderr, and the run keeps its own exit
+  code.
+- **`skore.sync`** in the Stryker config names the remote the `skore` reporter publishes the
+  mutation run's kill, timeout and dry-run records to when the run ends.
+- **A machine with `CI` set skips only on prints such machines made.** Each print records
+  it, and a machine with `CI` set fetches only those. A print kept by 0.4.0 counts as made
+  without `CI`, so a CI machine that keeps its store between jobs runs such files once more.
+- **Breaking: `skore proofs publish | read | fetch` is removed,** with `--prints-from`.
+  `--sync` replaces them. The refs under `refs/passes/` they pushed are no longer read.
 - **Stryker's dry run is reused per test file under vitest's `isolate: false` too**, where
   it ran whole before. An unchanged test file is reused unless a test file that ran before
   it, and reached a mutated file it also loads, has changed. With Stryker's `ignoreStatic`

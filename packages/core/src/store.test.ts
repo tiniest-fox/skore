@@ -114,7 +114,7 @@ const upTo = (n: number) => Array.from({ length: n }, (_, i) => i)
  * Keep a print of `unit` run on `lib.js` holding `lib(n)`. With `code`, the recording says
  * V8 ran `unused` uncalled, so the input is `Code` and its text is kept; without, `Exact`.
  */
-const printOn = (dir: string, unit: string, n: number, code = false) => {
+const printOn = (dir: string, unit: string, n: number, code = false, machine?: Machine) => {
   const text = lib(n)
   writeFileSync(join(dir, "lib.js"), text)
   const recording = mkdtempSync(join(scratch, "recording-"))
@@ -144,8 +144,11 @@ const printOn = (dir: string, unit: string, n: number, code = false) => {
       facts: [{ path: join(dir, "lib.js"), facet: "content", value: hash(text) }],
     }),
   )
-  return storeIn(dir).print(KEY, dir, recording, [unit])
+  return storeIn(dir, machine).print(KEY, dir, recording, [unit])
 }
+
+/** This machine, skeptical: as if `CI` were set. */
+const SKEPTIC: Machine = { platform: process.platform, arch: process.arch, trusts: false }
 
 /** The units skipped with `lib.js` holding `lib(n)`, marking the prints that hold used. */
 const printedOn = (dir: string, n: number) => {
@@ -213,12 +216,14 @@ describe("the store's prints", () => {
     expect(await storeIn(dir).misses(KEY, dir)).toEqual(new Map())
     writeFileSync(join(dir, "lib.js"), lib(2))
     expect(await storeIn(dir).misses(KEY, dir)).toEqual(new Map([["a.test.ts", "lib.js changed"]]))
-    expect(
-      await storeIn(dir, { platform: process.platform, arch: process.arch, trusts: false }).misses(
-        KEY,
-        dir,
-      ),
-    ).toEqual(new Map([["a.test.ts", "lib.js changed"]]))
+    expect(await storeIn(dir, SKEPTIC).misses(KEY, dir)).toEqual(
+      new Map([
+        [
+          "a.test.ts",
+          "it was made on a machine without CI set, which a machine with CI set does not accept",
+        ],
+      ]),
+    )
   })
 
   it("says a source file changed outside the functions its process left uncalled", async () => {
@@ -353,7 +358,63 @@ describe("the store's prints", () => {
     symlinkSync(join(dir, "evicted"), join(printsDir(dir), KEY, `${hash("b.test.ts")}.gone.json`))
     expect(await printedOn(dir, 1)).toEqual(["a.test.ts"])
     const packed = await storeIn(dir).packed(KEY)
-    expect(packed.map((f) => f.name)).toEqual([expect.stringMatching(/^prints-key\//)])
+    expect(packed.map((f) => f.name)).toEqual([expect.stringMatching(/^prints\/prints-key\//)])
+  })
+})
+
+describe("the store's marks, and its records carried to another store", () => {
+  it("skips on a skeptical machine only on a print a skeptical machine made", async () => {
+    const dir = project()
+    await printOn(dir, "a.test.ts", 1)
+    expect(await storeIn(dir).printed(KEY, dir)).toEqual(["a.test.ts"])
+    expect(await storeIn(dir, SKEPTIC).printed(KEY, dir)).toEqual([])
+    // The same print, made again on a skeptical machine: both kinds of machine skip on it.
+    await printOn(dir, "a.test.ts", 1, false, SKEPTIC)
+    expect(await storeIn(dir, SKEPTIC).printed(KEY, dir)).toEqual(["a.test.ts"])
+    expect(await storeIn(dir).printed(KEY, dir)).toEqual(["a.test.ts"])
+    expect(await storeIn(dir, SKEPTIC).misses(KEY, dir)).toEqual(new Map())
+  })
+
+  it("packs and adopts the prints of one mark where asked, with every kill and dry-run record", async () => {
+    const from = project()
+    await printOn(from, "a.test.ts", 1)
+    await printOn(from, "b.test.ts", 2, false, SKEPTIC)
+    await storeIn(from).keepKill(KEY, "mutant", "killed")
+    await storeIn(from).keepDryRun(KEY, "a.test.ts", "dry")
+    const names = (await storeIn(from).packed(KEY, "skeptical")).map((f) => f.name)
+    const marked = names.filter((n) => n.startsWith("prints/"))
+    expect(marked).toHaveLength(1)
+    expect(marked[0]?.startsWith(`prints/${KEY}/${hash("b.test.ts")}.`)).toBe(true)
+    expect(names.filter((n) => !n.startsWith("prints/")).toSorted()).toEqual([
+      `dry-runs/${KEY}/${hash("a.test.ts")}.json`,
+      `kills/${KEY}/${hash("mutant")}.json`,
+    ])
+
+    const to = project()
+    expect(await storeIn(to).adopt(KEY, join(from, "store"), "skeptical")).toEqual(["b.test.ts"])
+    expect(await storeIn(to).kill(KEY, "mutant")).toBe("killed")
+    expect(await storeIn(to).dryRun(KEY, "a.test.ts")).toBe("dry")
+    writeFileSync(join(to, "lib.js"), lib(2))
+    expect(await storeIn(to, SKEPTIC).printed(KEY, to)).toEqual(["b.test.ts"])
+  })
+
+  it("keeps an adopted print's last use, and trims each unit to its ten most recently used", async () => {
+    const from = project()
+    await printEach(from, "a.test.ts", upTo(10))
+    age(from, "a.test.ts", upTo(10))
+    const to = project()
+    await printEach(
+      to,
+      "a.test.ts",
+      upTo(10).map((n) => n + 10),
+    )
+    await storeIn(to).adopt(KEY, join(from, "store"))
+    expect(printsOf(to, "a.test.ts").size).toBe(20)
+    await storeIn(to).trim(KEY)
+    // The adopted prints were last used long ago, and go first.
+    expect([...printsOf(to, "a.test.ts").keys()].sort((x, y) => x - y)).toEqual(
+      upTo(10).map((n) => n + 10),
+    )
   })
 })
 
