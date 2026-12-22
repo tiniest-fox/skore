@@ -54,6 +54,11 @@ under the old labels.** Say so in the change. So does renaming a ref of the shar
 changing what its tree holds (`packages/core/src/sync.ts`), for every machine that syncs
 with a remote: a ref under an old name is never read again, and nothing removes it.
 
+**Changing how the Stryker plugin's record key is made (`packages/stryker/src/config.ts`)
+discards every kill, timeout and dry-run record kept under the old key.** Say so in
+`CHANGELOG.md`. Something new a kill depends on, beyond its prints and its mutated file,
+goes into that key, not into the record.
+
 **`site/` is not a package.** It is the one-page site at `https://skore.tiniestfox.com`:
 plain HTML and CSS, outside the pnpm workspace, so `pnpm verify` checks only its formatting.
 `index.html` and `llms.txt` hold the same reference in the same order, written by hand:

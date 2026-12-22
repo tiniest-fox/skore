@@ -32,6 +32,10 @@ export interface SkoreOptions {
   readonly explain: boolean
   /** The git remote the reporter publishes the records under the label's print key to, as `--sync` names it. */
   readonly sync: string | undefined
+  /** The environment variables whose values a kill, a timeout or a dry-run part was made under. */
+  readonly env: readonly string[]
+  /** Files the mutation config depends on beyond those the plugin finds, from Stryker's directory. */
+  readonly inputs: readonly string[]
 }
 
 /** The part of Stryker's options the plugin reads. */
@@ -47,14 +51,19 @@ export const skoreOptionsOf = (options: Configured): SkoreOptions => {
   const given: unknown = options["skore"]
   const field = (name: string): unknown =>
     typeof given === "object" && given !== null ? Reflect.get(given, name) : undefined
-  const seal = field("seal")
+  const list = (name: string): readonly string[] => {
+    const value = field(name)
+    return Array.isArray(value) ? value.filter((s) => typeof s === "string") : []
+  }
   return {
     label: stringOf(field("label")),
-    seal: Array.isArray(seal) ? seal.filter((s) => typeof s === "string") : [],
+    seal: list("seal"),
     store: stringOf(field("store")),
     root: stringOf(field("root")),
     explain: field("explain") === true,
     sync: stringOf(field("sync")),
+    env: list("env"),
+    inputs: list("inputs"),
   }
 }
 
