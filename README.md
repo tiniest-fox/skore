@@ -66,6 +66,24 @@ Why each test file ran:
   d.test.js — it had no print; no print kept: called `writeFileSync` on /repo/out.txt
 ```
 
+To see which files the most test files depend on, add `--top <n>`. Here is the end of a run
+with `--top 2`:
+
+```
+Files the most test files depend on, of 18 test files with a print:
+  19 files are behind all 18 test files
+  5  packages/stryker/package.json
+  4  packages/core/src/recording/allowance.ts
+```
+
+The list comes after the `--explain` report. It counts every test file under the run's labels
+whose print holds once the run ends, whether the test file ran or was skipped, so a test file
+with no print is missing from it; RSpec spec files never have one. A file counts where a test
+file depends on its contents, so a fixture a test reads can appear. A file under
+`node_modules` or outside the checkout never does, and a test file does not count toward
+itself. Files behind every counted test file are counted in the second line and not listed.
+Files with equal counts are in path order.
+
 The pass line says how many skipped files only a print vouched for:
 `✓ pnpm test — test files: 1 ran, 2 already proven (2 by print)`.
 
@@ -80,6 +98,7 @@ made where `CI` was not set.
 ```
 --label <name>         what units and prints are kept under (default: the stage's own label)
 --explain              after the run, say why each test file that ran had to
+--top <n>              after the run, list the <n> files the most test files depend on
 --seal <tool>          a tool a test may run in a directory it made and still be printed; repeatable
 --no-prints            record nothing, and skip on no print
 --no-units             keep no unit proofs

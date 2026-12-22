@@ -170,6 +170,21 @@ Ask which test files ran, and why each one had to.
 
 `--explain`: after the run, say why each test file that ran had to. The report starts `Why each test file ran:`, one line per file. It says nothing under `--no-prints`.
 
+### Which files the most test files depend on
+
+    $ skore --top 2 'pnpm test'
+    Files the most test files depend on, of 18 test files with a print:
+      19 files are behind all 18 test files
+      5  packages/stryker/package.json
+      4  packages/core/src/recording/allowance.ts
+
+`--top <n>`: after the run, list the <n> files the most test files depend on. The list comes after the `--explain` report. <n> is a whole number of 1 or more.
+
+- It counts every test file under the run's labels whose print holds once the run ends, whether the test file ran or was skipped. A test file with no print is missing from it. RSpec spec files never have one.
+- A file counts where a test file depends on its contents, so a fixture a test reads can appear. A file under node_modules or outside the checkout never does, and a test file does not count toward itself.
+- Files behind every counted test file are counted in the second line and not listed. Files with equal counts are in path order.
+- Where no test file has a print, as under `--no-prints`, it says so in one line.
+
 ### What a print is
 
 A print skips a test file when nothing it depended on has changed, on any tree. It is kept under the label, the OS and architecture, the sealed tools. The recording hook makes it. The hook loads into every Node process of the run through NODE_OPTIONS=--import, and records every file the test read, every module it loaded and which of its functions ran, and every process it started. Where one process runs several test files in turn, as vitest does under `isolate: false`, each file's print also holds everything the files before it in that process read, loaded and ran, since it may depend on what they left behind.
@@ -180,7 +195,7 @@ A later run skips the test file while every input still matches:
 - A source file may change only inside the body of a function the test never called. An arrow's body that is one expression counts while the edit leaves it one expression.
 - A barrel file (only export … from lines) may gain names.
 
-The report above shows both ways a file runs: a print that no longer held, and a file that had none.
+The `--explain` report above shows both ways a file runs: a print that no longer held, and a file that had none.
 
 ### Tests that start tools
 
@@ -190,7 +205,7 @@ An `sh` or `bash` the test starts, through `exec`, `shell:` or `-c`, is judged b
 
     $ skore --seal git 'pnpm test'
 
-Options: --explain, --seal <tool>
+Options: --explain, --seal <tool>, --top <n>
 
 ## 3. Share records between machines
 
@@ -464,3 +479,8 @@ With skore.explain, it then names each mutant that ran and why its result was no
     Fetch records from this git remote before the run, and publish them to it after.
     default: no syncing
     task: Share records between machines
+
+--top <n>
+    After the run, list the <n> files the most test files depend on. A whole number of 1 or more.
+    default: no list
+    task: Find out why a file ran

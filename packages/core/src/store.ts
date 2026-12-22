@@ -120,6 +120,15 @@ export interface Store {
    */
   readonly misses: (key: string, cwd: string) => Promise<ReadonlyMap<string, string>>
   /**
+   * The files each unit's prints under a print key depend on the contents of, for the prints
+   * that hold in the checkout at `cwd`: every file inside it and outside `node_modules`, by
+   * its path from `cwd`, the unit's own among them. Asking does not count as using a print.
+   */
+  readonly dependencies: (
+    key: string,
+    cwd: string,
+  ) => Promise<ReadonlyMap<string, ReadonlySet<string>>>
+  /**
    * Keep a print for each of `units` the recording under `recording` covers once and surely.
    * Answers why each unit left without one was.
    */
@@ -513,6 +522,16 @@ const eachPrint = async (
   }
 }
 
+/**
+ * Whether `input` is the contents of a file of the checkout's own. A path the test looked
+ * for and did not find, or found to be a directory, is a `content` fact too.
+ */
+const isOwnFile = (input: Print["inputs"][number]): boolean =>
+  !isAbsolute(input.path) &&
+  !input.path.split(sep).includes("node_modules") &&
+  (input._tag !== "Exact" ||
+    (input.facet === "content" && input.value !== "absent" && input.value !== "dir"))
+
 /** The shas the prints in `paths` name. A file gone or undecodable names none. */
 const textsNamedBy = async (paths: readonly string[]): Promise<ReadonlySet<string>> => {
   const named = new Set<string>()
@@ -752,6 +771,32 @@ const adoptInto = async (
   return units
 }
 
+/** What each unit's prints under `key` that a machine that `trusts` or not may skip on depend on. */
+const dependenciesIn = async (
+  places: Places,
+  key: string,
+  cwd: string,
+  trusts: boolean,
+): Promise<ReadonlyMap<string, ReadonlySet<string>>> => {
+  const at = join(places.prints, key)
+  const paths = (await readdir(at).catch(() => [])).map((name) => join(at, name))
+  const reading = readingHere()
+  const files = new Map<string, Set<string>>()
+  // One string per path, however many prints name it: each print decodes to its own.
+  const names = new Map<string, string>()
+  await eachPrint(paths, (print) => {
+    if (!accepted(print, trusts) || !holds(print, cwd, places.texts, reading)) return
+    const own = files.get(print.unit) ?? new Set<string>()
+    files.set(print.unit, own)
+    for (const { path } of print.inputs.filter(isOwnFile)) {
+      const name = names.get(path) ?? path
+      names.set(name, name)
+      own.add(name)
+    }
+  })
+  return files
+}
+
 /** The text of the file at `path`, read now, or `undefined` where there is none or it is empty. */
 const textNow = (path: string): string | undefined => {
   try {
@@ -858,6 +903,7 @@ export const openStore = (dir: string, machine: Machine = THIS_MACHINE): Store =
       })
       return reasons
     },
+    dependencies: (key, cwd) => dependenciesIn(places, key, cwd, machine.trusts),
     print: async (key, cwd, recording, proved) => {
       const recorded = await recordedIn(recording, cwd, proved)
       return keepPrints(places, key, cwd, recorded, markOf(machine))

@@ -49,6 +49,8 @@ export interface SessionOptions {
   readonly profiles: readonly HookProfile[]
   /** Whether to work out why each unit that runs had to, for `Finished`. */
   readonly explain?: boolean
+  /** Whether to read, once the stages end, which files each printed unit depends on, for `Finished`. */
+  readonly dependencies?: boolean
   /** The environment the run started in. */
   readonly env?: Readonly<Record<string, string | undefined>>
 }
@@ -64,13 +66,18 @@ export interface Session {
   readonly finish: () => Promise<Finished>
 }
 
-/** What a session's stages proved, and under `explain`, why each unit that ran had to. */
+/** What a session's stages proved, and what `explain` and `dependencies` asked for. */
 export interface Finished {
   readonly proved: readonly string[]
   /** Why each unit with prints held none as the run started: the input that changed. */
   readonly missed: ReadonlyMap<string, string>
   /** Why each unit proved got no print: what the hook could not account for. */
   readonly unprinted: ReadonlyMap<string, string>
+  /**
+   * Under `dependencies`, the checkout's files each unit with a print that holds now depends
+   * on, whether the unit ran or was skipped; empty otherwise.
+   */
+  readonly dependencies: ReadonlyMap<string, ReadonlySet<string>>
 }
 
 const variable = (
@@ -152,7 +159,12 @@ export const startSession = async (store: Store, options: SessionOptions): Promi
         prints === undefined
           ? new Map<string, string>()
           : await store.print(prints, options.root, recording, proved)
-      return { proved, missed, unprinted }
+      // After `print`, so the prints this run made count.
+      const dependencies =
+        options.dependencies === true && prints !== undefined
+          ? await store.dependencies(prints, options.root)
+          : new Map<string, ReadonlySet<string>>()
+      return { proved, missed, unprinted, dependencies }
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

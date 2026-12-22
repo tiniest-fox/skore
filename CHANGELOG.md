@@ -3,6 +3,13 @@
 What changed in each version of `@tiniestfox/skore`, newest first. `README.md` says how
 each part works today.
 
+## Unreleased
+
+- **`--top <n>`** lists, after the run, the `<n>` files the most test files depend on, with
+  how many test files depend on each. It counts every test file whose print still holds,
+  including the ones the run skipped. Files that every one of them depends on are counted in
+  one line rather than listed.
+
 ## 0.5.0 — 2026-12-22
 
 Records travel between clones and machines through a git remote, so a sandbox on its own
