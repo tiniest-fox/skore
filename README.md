@@ -274,20 +274,51 @@ an edit to one file renumbers the mutants of every file after it: a kept part na
 mutant by its file and its place among that file's mutants, and takes the file's numbers in
 this run. A test file added since the last skore run has no print, so it runs.
 
+Under vitest's `isolate: false`, one process runs the test files in turn, so what a test
+file reaches also depends on the files before it: where one filled a cache, a later one
+takes the answer and never reaches the code that computes it. There a kept part also
+remembers each test file that ran before it in that dry run and reached a mutated file its
+own prints name, and it stands only while each of those still has a print it had then, with
+every input as it was. A part kept with isolation on is never reused with it off, nor the
+reverse. If any vitest project sets `isolate: false`, the whole run counts as not isolated.
+A print made under `isolate: false` also names everything the files before it in skore's own
+worker loaded, so an edit to one test file reruns the files that followed it there too.
+
+With `isolate: false` and Stryker's `ignoreStatic` on, a kept part also depends on each
+earlier test file that may have reached such a mutated file outside a test, from a
+`beforeAll` or as the test file loads: Stryker then ignores a mutant only such code reaches,
+so a reused part could hide a kill. Stryker does not say which test file reached it, so
+every earlier test file counts whose prints name that mutated file, or that has no print. So
+fewer test files are reused with `ignoreStatic` on.
+
+A test file that runs without the reused ones before it can fail for want of what they leave
+behind. Where a partial dry run errs or has a failing test, the plugin discards it and runs
+the whole dry run; both count toward Stryker's `dryRunTimeoutMinutes`.
+
+One gap is left there: test files can also affect each other through state the plugin does
+not see, such as a callback, a global or a module's variable one of them sets. A test file
+that runs without a reused one before it, or is reused after one that changed, can then be
+given less coverage than a whole dry run gives it, and a mutant be reported as survived or
+uncovered that a whole dry run would have led Stryker to kill.
+
 Stryker gives each mutant a time limit that includes the dry run's overhead: its wall time
 less every test's own time. A reused test file's time counts without the file running, which
 would shrink that overhead toward none, and every limit with it. So where it reuses any test
 file, the plugin estimates a whole dry run's overhead from what each kept part measured, and
-adds it to every test's time. A limit then errs long, which costs only waiting on a mutant
-that hangs.
+adds it to every test's time. Under `isolate: false`, where most of the overhead is paid
+once a process, that estimate is the sum of the overhead of each distinct run that a used
+part came from, each counted once. A limit then errs long, which costs only waiting on a
+mutant that hangs.
 
 Stryker's static coverage, the mutants a module reaches as it loads, is not split by test
 file: each kept part holds the static coverage of the whole run that kept it, and the plugin
 takes the union. A stale entry has Stryker run a mutant as static, against every test, where
-it would otherwise have been left as uncovered. Under `isolate: false`, coverage depends on
-the order the files run in, so the dry run runs whole and nothing of it is kept; so does the
-dry run of a project whose Vitest instance or instrumented files the plugin cannot read, or
-whose mutated files are not in the directory the plugin takes as Stryker's.
+it would otherwise have been left as uncovered. With `ignoreStatic` on, Stryker reports that
+mutant as ignored instead.
+
+The dry run runs whole, and nothing of it is kept, for a project whose Vitest instance or
+instrumented files the plugin cannot read, or whose mutated files are not in the directory
+the plugin takes as Stryker's.
 
 Kill, timeout and dry-run records are kept in the store under a key made of the prints' key,
 the mutation config and the `skore.env` values, so every worktree with the same config shares

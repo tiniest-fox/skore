@@ -15,12 +15,31 @@
 // file its tests cover. A file mutated now that the print does not name is one the test
 // never loaded, so it can have no coverage of it.
 //
+// Under vitest's `isolate: false` one process runs the test files in turn, so what a test file
+// reaches also depends on the files before it: where one filled a cache in a mutated file, a
+// later one takes the answer and never reaches the code that computes it. A record kept there
+// also names each earlier file of its run whose tests reached a mutated file its own prints
+// name, with that file's prints, and stands only while each of those has one holding with the
+// same snapshot. What a file reached is read from Stryker's coverage, since under
+// `isolate: false` its print also names what files before it loaded. State shared any other
+// way, such as a global or a module's variable a test file sets, is not seen. A record kept
+// with isolation on never answers with it off, nor the reverse.
+//
+// What an earlier file reached outside its tests, from a `beforeAll` or as it loaded, is static
+// coverage. Without Stryker's `ignoreStatic` that loses nothing: the record holds the static
+// entry, and Stryker runs its mutant against every test. With `ignoreStatic` on, Stryker ignores
+// a mutant that only static coverage names, so an entry gone stale would hide the kill of a file
+// that took the cached answer. A record therefore also names, apart, each earlier file that may
+// have reached such a mutated file statically: the run has a static entry in a mutated file the
+// record's prints name, and the earlier file's prints name it too, or it has none. They are
+// always kept, and asked for only with `ignoreStatic` on.
+//
 // Static coverage cannot be told apart by test file, so each record keeps the whole static
 // coverage of the run that kept it, and a result takes the union of the entries whose file
 // is instrumented as it was then. A test file's own static entries are in files it loaded,
 // which its record stands on; the rest are other files', which those files' own runs or
-// records give. A stale entry only has Stryker run a mutant as static, against every test,
-// where it would have had no coverage.
+// records give. A stale entry has Stryker run a mutant as static, against every test, where it
+// would have had no coverage, or with `ignoreStatic` on report it as ignored, not uncovered.
 //
 // Stryker gives each mutant a time limit of its covering tests' times, times its timeout
 // factor, plus a fixed allowance, plus an overhead: the dry run's wall time less every test's
@@ -33,6 +52,12 @@
 // what the plugin cannot time itself, such as Stryker's own messages to its worker, and the
 // run-to-run noise in it. A mutant several tests cover gets more: a limit errs long, which
 // costs only waiting.
+//
+// Under `isolate: false` most of the overhead is paid once a process, so a share of it times
+// the number of test files would charge a one-file run's startup to every file. Each record
+// there keeps its run and that run's whole overhead, and the estimate is the sum over the
+// distinct runs, the fresh one included. Every test file is in one of them, so the sum is no
+// less than one run of them all would spend.
 //
 // It reads and writes nothing: the plugin hands it the texts and the store's answers.
 
@@ -95,8 +120,35 @@ interface KeptTest {
   readonly startPosition: { readonly line: number; readonly column: number } | undefined
 }
 
+/** The run a record was kept from under `isolate: false`, where test files share a process. */
+export interface SharedRun {
+  /** An id of the run's own. */
+  readonly run: string
+  /** The whole overhead of the run, in milliseconds. */
+  readonly overheadMs: number
+  /** Each test file that ran before the record's and whose tests reached a mutated file its prints name. */
+  readonly earlier: Earlier
+  /**
+   * Each other test file that ran before the record's and may have reached a mutated file its
+   * prints name outside any test, which matters only where Stryker ignores static mutants.
+   */
+  readonly earlierStatic: Earlier
+}
+
+/** Test files, each with the snapshot of each print of it that held, by print name. */
+type Earlier = Readonly<Record<string, Readonly<Record<string, string>>>>
+
+/**
+ * What a record keeps of the run it came from: with isolation on, its share of the overhead, in
+ * milliseconds; with it off, the shared run. The version that knew only the first reads no
+ * record of the second.
+ */
+type Origin =
+  | { readonly overheadMs: number; readonly shared?: undefined }
+  | { readonly overheadMs?: undefined; readonly shared: SharedRun }
+
 /** What is kept of one test file's part of a dry run. */
-export interface DryRunRecord {
+export type DryRunRecord = Origin & {
   readonly tests: readonly KeptTest[]
   /** The mutants each test covered, by the test's id after its file's `#`. */
   readonly perTest: Readonly<Record<string, readonly Hit[]>>
@@ -106,8 +158,6 @@ export interface DryRunRecord {
   readonly files: Readonly<Record<string, string>>
   /** The snapshot of each print of its test file that held then, by print name. */
   readonly prints: Readonly<Record<string, string>>
-  /** Its share of the overhead of the run that kept it, in milliseconds. */
-  readonly overheadMs: number
 }
 
 /** A mutant of the run now, by id, as its file and place, and back. */
@@ -144,6 +194,9 @@ const hitsOf = (coverage: Readonly<Record<string, number>>, ids: Ids): Hit[] | u
   return hits
 }
 
+/** The test file a test id names, from Stryker's directory. */
+export const fileOfTest = (id: string): string => id.slice(0, id.indexOf("#"))
+
 /** The part of a test id after its file's `#`. */
 const testOf = (id: string): string => id.slice(id.indexOf("#") + 1)
 
@@ -159,7 +212,7 @@ export const dryRecordOf = (
   files: readonly Mutated[],
   vouching: ReadonlyMap<string, string>,
   inputs: ReadonlySet<string>,
-  overheadMs: number,
+  origin: Origin,
 ): DryRunRecord | undefined => {
   if (vouching.size === 0 || tests.some((t) => t.status === TestStatus.Failed)) return undefined
   const ids = idsOf(files)
@@ -188,8 +241,83 @@ export const dryRecordOf = (
       files.filter((f) => inputs.has(f.name) || covered.has(f.name)).map((f) => [f.name, f.hash]),
     ),
     prints: Object.fromEntries(vouching),
-    overheadMs,
+    ...origin,
   }
+}
+
+/** The mutated files the tests of each test file reached, by the file as test ids name it. */
+export const reachedIn = (
+  coverage: MutantCoverage | undefined,
+  files: readonly Mutated[],
+): ReadonlyMap<string, ReadonlySet<string>> => {
+  const ids = idsOf(files)
+  const reached = new Map<string, Set<string>>()
+  for (const [test, hits] of Object.entries(coverage?.perTest ?? {})) {
+    const file = fileOfTest(test)
+    const of = reached.get(file) ?? new Set<string>()
+    reached.set(file, of)
+    for (const id of Object.keys(hits)) {
+      const at = ids.placeOf(id)
+      if (at !== undefined) of.add(at[0])
+    }
+  }
+  return reached
+}
+
+/** The mutated files with static coverage in a run. */
+export const staticsIn = (
+  coverage: MutantCoverage | undefined,
+  files: readonly Mutated[],
+): ReadonlySet<string> => {
+  const ids = idsOf(files)
+  const named = Object.keys(coverage?.static ?? {}).map((id) => ids.placeOf(id)?.[0])
+  return new Set(named.filter((file) => file !== undefined))
+}
+
+/**
+ * When a test file started, in milliseconds: its first and last start, where several projects
+ * ran it, and -Infinity and Infinity where that cannot be told.
+ */
+export interface Started {
+  readonly first: number
+  readonly last: number
+}
+
+/** A test file a dry run under `isolate: false` ran. */
+export interface Ran {
+  /** The test file, from the directory the skore run started in. */
+  readonly unit: string
+  /** The mutated files its tests reached. */
+  readonly reached: ReadonlySet<string>
+  /** The snapshot of each print of it that holds, by print name. */
+  readonly prints: ReadonlyMap<string, string>
+  /** The files those prints name. */
+  readonly inputs: ReadonlySet<string>
+  readonly started: Started
+}
+
+/**
+ * The test files of `ran` a record of `of` depends on: each that ran before it, or may have, and
+ * reached a mutated file its prints name, in a test or, where the file is one of `statics`, those
+ * with static coverage, perhaps outside one.
+ */
+export const earlierThan = (
+  of: Ran,
+  ran: readonly Ran[],
+  statics: ReadonlySet<string>,
+): Pick<SharedRun, "earlier" | "earlierStatic"> => {
+  const shared = [...statics].filter((file) => of.inputs.has(file))
+  const earlier: Record<string, Readonly<Record<string, string>>> = {}
+  const earlierStatic: Record<string, Readonly<Record<string, string>>> = {}
+  for (const other of ran) {
+    if (other.unit === of.unit || other.started.first > of.started.last) continue
+    if ([...other.reached].some((file) => of.inputs.has(file)))
+      earlier[other.unit] = Object.fromEntries(other.prints)
+    // With no print, nothing says which files it loaded.
+    else if (shared.some((file) => other.prints.size === 0 || other.inputs.has(file)))
+      earlierStatic[other.unit] = Object.fromEntries(other.prints)
+  }
+  return { earlier, earlierStatic }
 }
 
 const isHit = (value: unknown): value is Hit =>
@@ -224,6 +352,32 @@ const isKeptTest = (value: unknown): value is KeptTest =>
   typeof Reflect.get(value, "skipped") === "boolean" &&
   isPosition(Reflect.get(value, "startPosition"))
 
+const isEarlier = (value: unknown): value is Earlier =>
+  typeof value === "object" && value !== null && Object.values(value).every(isStrings)
+
+const sharedOf = (value: unknown): SharedRun | undefined => {
+  if (typeof value !== "object" || value === null) return undefined
+  const run: unknown = Reflect.get(value, "run")
+  const overheadMs: unknown = Reflect.get(value, "overheadMs")
+  const earlier: unknown = Reflect.get(value, "earlier")
+  const earlierStatic: unknown = Reflect.get(value, "earlierStatic")
+  if (typeof run !== "string" || !isOverhead(overheadMs)) return undefined
+  if (!isEarlier(earlier) || !isEarlier(earlierStatic)) return undefined
+  return { run, overheadMs, earlier, earlierStatic }
+}
+
+const isOverhead = (value: unknown): value is number => typeof value === "number" && value >= 0
+
+/** What `value`, a record's text parsed, keeps of its run, or `undefined` where it keeps none. */
+const originOf = (value: object): Origin | undefined => {
+  if ("shared" in value) {
+    const shared = sharedOf(value.shared)
+    return shared === undefined ? undefined : { shared }
+  }
+  const overheadMs: unknown = Reflect.get(value, "overheadMs")
+  return isOverhead(overheadMs) ? { overheadMs } : undefined
+}
+
 /** A record from its text, or `undefined` where any part of it is not one. */
 export const decodeDryRun = (text: string | undefined): DryRunRecord | undefined => {
   if (text === undefined) return undefined
@@ -235,19 +389,19 @@ export const decodeDryRun = (text: string | undefined): DryRunRecord | undefined
     const statics: unknown = Reflect.get(value, "static")
     const files: unknown = Reflect.get(value, "files")
     const prints: unknown = Reflect.get(value, "prints")
-    const overheadMs: unknown = Reflect.get(value, "overheadMs")
+    const origin = originOf(value)
     if (!Array.isArray(tests) || !tests.every(isKeptTest)) return undefined
     if (typeof perTest !== "object" || perTest === null || !Object.values(perTest).every(isHits))
       return undefined
     if (!isHits(statics) || !isStrings(files) || !isStrings(prints)) return undefined
-    if (typeof overheadMs !== "number" || !(overheadMs >= 0)) return undefined
+    if (origin === undefined) return undefined
     return {
       tests,
       perTest: Object.fromEntries(Object.entries(perTest).filter(([, hits]) => isHits(hits))),
       static: statics,
       files,
       prints,
-      overheadMs,
+      ...origin,
     }
   } catch {
     return undefined
@@ -281,6 +435,29 @@ export const stands = (
   })
 }
 
+/**
+ * Whether `record` was kept under this run's isolation and, with that off, every test file it
+ * names as earlier is unchanged, those that count only where Stryker ignores static mutants
+ * included where `ignoreStatic` is set: `vouching` holds the snapshot of each print that holds now, by
+ * test file and print name, of every test file of this run.
+ */
+export const sharesAsThen = (
+  record: DryRunRecord,
+  isolated: boolean,
+  ignoreStatic: boolean,
+  vouching: ReadonlyMap<string, ReadonlyMap<string, string>>,
+): boolean => {
+  if (record.shared === undefined) return isolated
+  if (isolated) return false
+  const unchanged = (earlier: Earlier): boolean =>
+    Object.entries(earlier).every(([unit, prints]) => {
+      const now = vouching.get(unit)
+      return Object.entries(prints).some(([print, sha]) => now?.get(print) === sha)
+    })
+  const { earlier, earlierStatic } = record.shared
+  return unchanged(earlier) && (!ignoreStatic || unchanged(earlierStatic))
+}
+
 /** A record that stands, with the names its tests take in this run. */
 export interface Held {
   readonly record: DryRunRecord
@@ -304,9 +481,12 @@ const addHits = (
   }
 }
 
-/** What a run's time limits are made from: the fresh run's overhead share, and Stryker's timeout factor. */
+/** What a run's time limits are made from: the fresh run's overhead, and Stryker's timeout factor. */
 export interface Timing {
-  /** The fresh run's overhead over the test files it ran, in milliseconds; 0 where none ran. */
+  /**
+   * The fresh run's overhead in milliseconds: with isolation on, over the test files it ran;
+   * with it off, whole. 0 where none ran.
+   */
   readonly overheadMs: number
   readonly factor: number
 }
@@ -314,6 +494,21 @@ export interface Timing {
 /** `tests` each with `padMs` more time. */
 const padded = (tests: readonly TestResult[], padMs: number): TestResult[] =>
   tests.map((t) => ({ ...t, timeSpentMs: t.timeSpentMs + padMs }))
+
+/**
+ * A whole dry run's overhead of `count` test files, in milliseconds, from the fresh run's and
+ * each used record's: the largest share times `count`, or with isolation off the sum over the
+ * distinct runs.
+ */
+const overheadOf = (freshMs: number, used: readonly DryRunRecord[], count: number): number => {
+  const runs = new Map<string, number>()
+  let share = freshMs
+  for (const { overheadMs, shared } of used) {
+    if (shared === undefined) share = Math.max(share, overheadMs)
+    else runs.set(shared.run, shared.overheadMs)
+  }
+  return runs.size === 0 ? share * count : [...runs.values()].reduce((sum, ms) => sum + ms, freshMs)
+}
 
 /**
  * The dry run of `fresh`, the run of every test file not held, or of none where it is
@@ -328,16 +523,14 @@ export const mergedRun = (
 ): { readonly result: CompleteDryRunResult; readonly reused: number } => {
   const ids = idsOf(files)
   const now = new Map(files.map((f) => [f.name, f.hash]))
-  const ran = new Set((fresh?.tests ?? []).map((t) => t.id.slice(0, t.id.indexOf("#"))))
+  const ran = new Set((fresh?.tests ?? []).map((t) => fileOfTest(t.id)))
   const tests: TestResult[] = [...(fresh?.tests ?? [])]
   const perTest: Record<string, Record<string, number>> = { ...fresh?.mutantCoverage?.perTest }
   const statics: Record<string, number> = { ...fresh?.mutantCoverage?.static }
-  let reused = 0
-  let share = timing.overheadMs
+  const used: DryRunRecord[] = []
   for (const { record, file, path } of held) {
     if (ran.has(file)) continue
-    reused += 1
-    share = Math.max(share, record.overheadMs)
+    used.push(record)
     for (const t of record.tests) {
       const base = {
         id: `${file}#${t.test}`,
@@ -359,14 +552,17 @@ export const mergedRun = (
     }
     addHits(statics, record.static, record, now, ids)
   }
-  const count = new Set(tests.map((t) => t.id.slice(0, t.id.indexOf("#")))).size
-  const padMs = reused > 0 && timing.factor > 0 ? share * count * Math.max(1, 1 / timing.factor) : 0
+  const count = new Set(tests.map((t) => fileOfTest(t.id))).size
+  const padMs =
+    used.length > 0 && timing.factor > 0
+      ? overheadOf(timing.overheadMs, used, count) * Math.max(1, 1 / timing.factor)
+      : 0
   return {
     result: {
       status: DryRunStatus.Complete,
       tests: padMs > 0 ? padded(tests, padMs) : tests,
       mutantCoverage: { perTest, static: statics },
     },
-    reused,
+    reused: used.length,
   }
 }

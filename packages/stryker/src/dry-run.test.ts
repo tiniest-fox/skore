@@ -13,9 +13,15 @@ import {
   decodeDryRun,
   type DryRunRecord,
   dryRecordOf,
+  earlierThan,
   idsIn,
   mergedRun,
   mutatedOf,
+  type Ran,
+  reachedIn,
+  type SharedRun,
+  sharesAsThen,
+  staticsIn,
   stands,
 } from "./dry-run.ts"
 
@@ -56,14 +62,15 @@ const PRINTS = new Map([["p1", "s1"]])
 /** Timing that pads no test. */
 const NO_PAD = { overheadMs: 0, factor: 1.5 }
 
-const recordOfAdd = (): DryRunRecord => {
+/** The record of `add.test.js`, kept with isolation on, or from `shared` with it off. */
+const recordOfAdd = (shared?: SharedRun): DryRunRecord => {
   const kept = dryRecordOf(
     [test("test/add.test.js#adds")],
     COVERAGE,
     THEN,
     PRINTS,
     new Set(["src/add.js"]),
-    40,
+    shared === undefined ? { overheadMs: 40 } : { shared },
   )
   if (kept === undefined) throw new Error("no record")
   return kept
@@ -113,11 +120,38 @@ describe("a dry-run record", () => {
 
   it("is not kept with no print holding, a failed test, or a mutant in no file read", () => {
     const adds = [test("test/add.test.js#adds")]
-    expect(dryRecordOf(adds, COVERAGE, THEN, new Map(), new Set(), 0)).toBeUndefined()
     expect(
-      dryRecordOf([test("test/add.test.js#adds", true)], COVERAGE, THEN, PRINTS, new Set(), 0),
+      dryRecordOf(adds, COVERAGE, THEN, new Map(), new Set(), { overheadMs: 0 }),
     ).toBeUndefined()
-    expect(dryRecordOf(adds, COVERAGE, THEN.slice(0, 1), PRINTS, new Set(), 0)).toBeUndefined()
+    expect(
+      dryRecordOf([test("test/add.test.js#adds", true)], COVERAGE, THEN, PRINTS, new Set(), {
+        overheadMs: 0,
+      }),
+    ).toBeUndefined()
+    expect(
+      dryRecordOf(adds, COVERAGE, THEN.slice(0, 1), PRINTS, new Set(), { overheadMs: 0 }),
+    ).toBeUndefined()
+  })
+
+  it("keeps its run under isolate: false, and no overhead share the version before it would read", () => {
+    const shared = {
+      run: "r1",
+      overheadMs: 900,
+      earlier: { "test/b.test.js": { p2: "s2" } },
+      earlierStatic: { "test/c.test.js": {} },
+    }
+    const kept = recordOfAdd(shared)
+    expect(kept.overheadMs).toBeUndefined()
+    expect(decodeDryRun(JSON.stringify(kept))?.shared).toEqual(shared)
+    for (const broken of [
+      [],
+      { ...shared, run: 1 },
+      { ...shared, earlier: { b: { p: 1 } } },
+      { ...shared, earlierStatic: undefined },
+    ])
+      expect(decodeDryRun(JSON.stringify({ ...kept, overheadMs: 1, shared: broken }))).toBe(
+        undefined,
+      )
   })
 
   it("decodes nothing that is not one", () => {
@@ -232,5 +266,124 @@ describe("a dry run made of kept records and a fresh run", () => {
     expect(low.result.tests.map((t) => t.timeSpentMs)).toEqual([163, 163])
     // The fresh run's own results are left as they were, for its records.
     expect(fresh.tests[0]?.timeSpentMs).toBe(3)
+  })
+})
+
+/**
+ * A test file a dry run ran, whose tests reached the files `reached` names and whose one print
+ * names those and `loaded`.
+ */
+const ran = (
+  unit: string,
+  reached: readonly string[],
+  started?: number,
+  loaded: readonly string[] = [],
+): Ran => ({
+  unit,
+  reached: new Set(reached),
+  prints: new Map([[`print of ${unit}`, "s"]]),
+  inputs: new Set([...reached, ...loaded]),
+  started: { first: started ?? -Infinity, last: started ?? Infinity },
+})
+
+describe("a dry run under isolate: false", () => {
+  it("reads what each test file's tests reached from the coverage of each test", () => {
+    expect(reachedIn(COVERAGE, THEN)).toEqual(
+      new Map([
+        ["test/add.test.js", new Set(["src/add.js"])],
+        ["test/sub.test.js", new Set(["src/sub.js"])],
+      ]),
+    )
+  })
+
+  it("names as earlier each test file that ran before and reached a file the prints name", () => {
+    const of = ran("b", ["src/x.js"], 20)
+    const all = [ran("a", ["src/x.js"], 10), ran("other", ["src/y.js"], 11), of]
+    const earlier = (more: Ran) => earlierThan(of, [...all, more], new Set()).earlier
+    expect(earlier(ran("c", ["src/x.js"], 30))).toEqual({ a: { "print of a": "s" } })
+    // Started in the same millisecond, or with no start known: either may have run before it.
+    expect(earlier(ran("c", ["src/x.js"], 20))).toHaveProperty("c")
+    expect(earlier(ran("c", ["src/x.js"]))).toHaveProperty("c")
+    // Run by two projects, once before it and once after.
+    expect(earlier({ ...ran("c", ["src/x.js"]), started: { first: 5, last: 30 } })).toHaveProperty(
+      "c",
+    )
+  })
+
+  it("names apart each earlier test file that may have reached such a file outside a test", () => {
+    const of = ran("b", ["src/x.js"], 20, ["src/z.js"])
+    const statics = staticsIn({ perTest: {}, static: { "2": 1 } }, THEN)
+    expect(statics).toEqual(new Set(["src/sub.js"]))
+    const all = [
+      ran("tested", ["src/x.js"], 1),
+      ran("loads", [], 2, ["src/x.js"]),
+      { ...ran("unprinted", [], 3), prints: new Map<string, string>() },
+      ran("elsewhere", [], 4, ["src/y.js"]),
+      // `z.js` has no static coverage, so nothing reached it outside a test.
+      ran("nothing static", [], 5, ["src/z.js"]),
+      of,
+      ran("later", [], 30, ["src/x.js"]),
+    ]
+    expect(earlierThan(of, all, new Set(["src/x.js", "src/y.js"]))).toEqual({
+      earlier: { tested: { "print of tested": "s" } },
+      earlierStatic: { loads: { "print of loads": "s" }, unprinted: {} },
+    })
+    // None where the record's own prints name no file with static coverage.
+    expect(earlierThan(of, all, new Set(["src/y.js"])).earlierStatic).toEqual({})
+  })
+
+  it("holds a record to what an earlier test file reached outside a test only with ignoreStatic", () => {
+    const kept = recordOfAdd({
+      run: "r",
+      overheadMs: 1,
+      earlier: {},
+      earlierStatic: { b: { p1: "s1" } },
+    })
+    const changed = new Map([["b", new Map([["p1", "s2"]])]])
+    expect(sharesAsThen(kept, false, false, changed)).toBe(true)
+    expect(sharesAsThen(kept, false, true, changed)).toBe(false)
+    expect(sharesAsThen(kept, false, true, new Map([["b", new Map([["p1", "s1"]])]]))).toBe(true)
+  })
+
+  it("reuses a record only under its own isolation, while each earlier test file holds a print it had", () => {
+    const kept = recordOfAdd({
+      run: "r",
+      overheadMs: 1,
+      earlier: { b: { p1: "s1", p2: "s2" } },
+      earlierStatic: {},
+    })
+    const holding = new Map([["b", new Map([["p2", "s2"]])]])
+    expect(sharesAsThen(kept, false, false, holding)).toBe(true)
+    expect(sharesAsThen(kept, true, false, holding)).toBe(false)
+    expect(sharesAsThen(recordOfAdd(), true, true, holding)).toBe(true)
+    expect(sharesAsThen(recordOfAdd(), false, false, holding)).toBe(false)
+    // Another snapshot, a test file gone, and one that had no print.
+    expect(sharesAsThen(kept, false, false, new Map([["b", new Map([["p2", "s3"]])]]))).toBe(false)
+    expect(sharesAsThen(kept, false, false, new Map())).toBe(false)
+    const unprinted = recordOfAdd({
+      run: "r",
+      overheadMs: 1,
+      earlier: { b: {} },
+      earlierStatic: {},
+    })
+    expect(sharesAsThen(unprinted, false, false, holding)).toBe(false)
+  })
+
+  it("counts each run's overhead once, however many test files are held from it", () => {
+    const from = (run: string, overheadMs: number, count: number) =>
+      Array.from({ length: count }, (_, i) => ({
+        record: recordOfAdd({ run, overheadMs, earlier: {}, earlierStatic: {} }),
+        file: `test/${run}${String(i)}.test.js`,
+        path: `/sandbox/test/${run}${String(i)}.test.js`,
+      }))
+    const fresh: CompleteDryRunResult = {
+      status: DryRunStatus.Complete,
+      tests: [test("test/sub.test.js#subs")],
+      mutantCoverage: { perTest: {}, static: {} },
+    }
+    const held = [...from("whole", 1000, 426), ...from("later", 600, 1)]
+    const { result, reused } = mergedRun(fresh, held, THEN, { overheadMs: 500, factor: 1.5 })
+    expect(reused).toBe(427)
+    expect(new Set(result.tests.map((t) => t.timeSpentMs))).toEqual(new Set([3 + 2100]))
   })
 })

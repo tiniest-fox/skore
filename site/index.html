@@ -833,6 +833,16 @@
             in a way no print records, and that file may since have changed or stopped covering the
             mutant.
           </p>
+          <h3>
+            Under isolate: false, a reused part of the dry run does not see every shared state.
+          </h3>
+          <p>
+            Test files can also affect each other through state the plugin does not see, such as a
+            callback, a global or a module's variable one of them sets. A test file that runs
+            without a reused one before it, or is reused after one that changed, can then be given
+            less coverage than a whole dry run gives it, and a mutant be reported as survived or
+            uncovered that a whole dry run would have led Stryker to kill.
+          </p>
           <table class="opts" aria-label="Options used here">
             <tbody>
               <tr>
@@ -872,12 +882,41 @@
             place in it. A test file added since the last skore run has no print, so it runs.
           </p>
           <p>
+            Under vitest's <code>isolate: false</code>, one process runs the test files in turn, so
+            what a test file reaches also depends on the files before it: where one filled a cache,
+            a later one takes the answer and never reaches the code that computes it. There a kept
+            part also remembers each test file that ran before it in that dry run and reached a
+            mutated file its own prints name, and it stands only while each of those still has a
+            print it had then, with every input as it was. A part kept with isolation on is never
+            reused with it off, nor the reverse. If any vitest project sets
+            <code>isolate: false</code>, the whole run counts as not isolated. A print made under
+            <code>isolate: false</code> also names everything the files before it in skore's own
+            worker loaded, so an edit to one test file reruns the files that followed it there too.
+          </p>
+          <p>
+            With <code>isolate: false</code> and Stryker's <code>ignoreStatic</code> on, a kept part
+            also depends on each earlier test file that may have reached such a mutated file outside
+            a test, from a <code>beforeAll</code> or as the test file loads: Stryker then ignores a
+            mutant only such code reaches, so a reused part could hide a kill. Stryker does not say
+            which test file reached it, so every earlier test file counts whose prints name that
+            mutated file, or that has no print. So fewer test files are reused with
+            <code>ignoreStatic</code> on.
+          </p>
+          <p>
+            A test file that runs without the reused ones before it can fail for want of what they
+            leave behind. Where a partial dry run errs or has a failing test, the plugin discards it
+            and runs the whole dry run; both count toward Stryker's
+            <code>dryRunTimeoutMinutes</code>.
+          </p>
+          <p>
             Stryker gives each mutant a time limit that includes the dry run's overhead: its wall
             time less every test's own time. A reused test file's time counts without the file
             running, which would shrink that overhead toward none, and every limit with it. So where
             it reuses any test file, the plugin estimates a whole dry run's overhead from what each
-            kept part measured, and adds it to every test's time. A limit then errs long, which
-            costs only waiting on a mutant that hangs.
+            kept part measured, and adds it to every test's time. Under <code>isolate: false</code>,
+            where most of the overhead is paid once a process, that estimate is the sum of the
+            overhead of each distinct run that a used part came from, each counted once. A limit
+            then errs long, which costs only waiting on a mutant that hangs.
           </p>
           <p>
             It reads the prints that the project's own skore vitest run keeps. Run that first, under
@@ -961,10 +1000,12 @@
               Under vitest's isolate: false, per-test coverage shifts with the order the test files
               run in, since a file can reach a mutant only because a file before it in the same
               worker loaded the module. Adding a test file can reorder the files after it. A kill
-              survives that while its killers still reach the mutant; a timeout runs again. The dry
-              run runs whole, and nothing of it is kept; so does the dry run of a project whose
-              Vitest instance or instrumented files the plugin cannot read, or whose mutated files
-              are not in the directory the plugin takes as Stryker's.
+              survives that while its killers still reach the mutant; a timeout runs again.
+            </li>
+            <li>
+              The dry run runs whole, and nothing of it is kept, for a project whose Vitest instance
+              or instrumented files the plugin cannot read, or whose mutated files are not in the
+              directory the plugin takes as Stryker's.
             </li>
             <li>
               Order matters most for code that caches answers in a module, such as a rule that
@@ -979,7 +1020,8 @@
               Stryker's static coverage, the mutants a module reaches as it loads, is not split by
               test file: each kept part holds the static coverage of its whole run, and the plugin
               takes the union. A stale entry has Stryker run a mutant as static, against every test,
-              where it would otherwise have been left as uncovered.
+              where it would otherwise have been left as uncovered. With ignoreStatic on, Stryker
+              reports that mutant as ignored instead.
             </li>
             <li>
               Stryker's own --incremental settles results before the plugin sees them, so the plugin

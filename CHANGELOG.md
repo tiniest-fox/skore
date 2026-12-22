@@ -22,6 +22,13 @@ branch starts from what CI and other machines already proved.
   without `CI`, so a CI machine that keeps its store between jobs runs such files once more.
 - **Breaking: `skore proofs publish | read | fetch` is removed,** with `--prints-from`.
   `--sync` replaces them. The refs under `refs/passes/` they pushed are no longer read.
+- **Stryker's dry run is reused per test file under vitest's `isolate: false` too**, where
+  it ran whole before. An unchanged test file is reused unless a test file that ran before
+  it, and reached a mutated file it also loads, has changed. With Stryker's `ignoreStatic`
+  on, what a test file reached outside its tests counts too. A partial dry run that errs
+  or fails a test is discarded, and the whole dry run runs. Test files that affect each
+  other through a global, a callback or a module's variable can still leave a mutant
+  reported as survived or uncovered that a whole dry run would have led Stryker to kill.
 - **A kill depends on the mutation config.** Each kill, timeout and dry-run part is kept
   under a key that holds every file of the config Stryker runs vitest with, byte for byte: the
   Stryker config file, the Vitest config file and every file it imports, and each file its
