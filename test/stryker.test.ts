@@ -406,9 +406,28 @@ describe("skore's Stryker plugin", () => {
     })
   }
 
-  /** A project of `files` whose Stryker config also writes the limits it plans, run once. */
+  /**
+   * Added to a test file: a second's wait before its tests in Stryker's dry run, which sets no
+   * hit count. Stryker counts it as overhead, not as a test's time. `shortened` compares two
+   * separate runs, whose own overhead differs by hundreds of milliseconds on a busy machine; a
+   * reused limit's margin is a share of the overhead, so with this it is over a second.
+   */
+  const SLOW_START = `import { beforeAll } from "vitest"
+beforeAll(async () => {
+  const stryker = globalThis.__stryker__
+  if (stryker && stryker.hitCount === undefined) await new Promise((resolve) => setTimeout(resolve, 1000))
+})
+`
+
+  /**
+   * A project of `files`, each test file with `SLOW_START`, whose Stryker config also writes
+   * the limits it plans, run once.
+   */
   const limited = (files: Readonly<Record<string, string>>): string => {
-    const dir = project({ ...files, "limits.mjs": LIMITS_REPORTER }, true)
+    const all: Record<string, string> = { "limits.mjs": LIMITS_REPORTER }
+    for (const [path, text] of Object.entries(files))
+      all[path] = path.endsWith(".test.js") ? text + SLOW_START : text
+    const dir = project(all, true)
     config(
       dir,
       { label: LABEL, store: ".store" },

@@ -427,6 +427,12 @@ bundle install   # the rspec gem, for the rspec flow tests
 pnpm verify      # fmt:check, check, lint, knip, test
 ```
 
+`pnpm verify` runs its stages through this checkout's own skore, with `--sync origin`, so it
+skips what another machine already proved, and publishes what it proves to the public
+repository. That includes paths under your home directory, and the text of source files you
+have not pushed. Without push access it only fetches, and says in one line that it did not
+sync. `pnpm verify:full` runs everything, without skore.
+
 Node 24 or later, and Ruby with the `rspec` gem that the `Gemfile` pins: the rspec flow
 tests run the `rspec` on `PATH`, and fail without one. `mise.toml` names the versions CI
 uses, and `mise run install` runs both installs. The packages run from source with Node's
@@ -434,7 +440,10 @@ type stripping, so there is no build step for development.
 
 `pnpm build` bundles the published package into `packages/cli/dist/`, and `pnpm
 test:packed` packs it, installs it into a project of its own, and runs the flow tests
-against that install. CI runs both.
+against that install. It builds every time, and runs the rest through skore as `pnpm verify`
+does; `pnpm test:packed:full` does it all without skore. On GitHub, a pull request runs
+`pnpm verify` and `pnpm test:packed` with a token that can only fetch records. A push to
+`main` and the release run the `:full` scripts.
 
 To release, raise the version in `packages/cli/package.json`, turn `CHANGELOG.md`'s
 `Unreleased` heading into `<version> — <date>`, commit, and push a tag `v<version>`. The

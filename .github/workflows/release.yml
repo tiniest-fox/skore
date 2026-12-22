@@ -1,6 +1,7 @@
 # Stages `@tiniestfox/skore` on npm when a tag `v<version>` is pushed, `<version>` being the
 # one `packages/cli/package.json` names. It runs the whole chain first, and the flow tests
-# against the packed package, so what is staged is what was tested.
+# against the packed package, so what is staged is what was tested. It uses the `:full`
+# scripts, which run every test file with no skore in between.
 #
 # npm accepts it by trusted publishing: this workflow, named on the package's settings, and
 # allowed only to stage. Nothing is live until a maintainer approves it with their own 2FA
@@ -40,9 +41,9 @@ jobs:
             exit 1
           fi
 
-      - run: pnpm verify
+      - run: pnpm verify:full
 
       # Builds `packages/cli/dist`, the directory published below.
-      - run: pnpm test:packed
+      - run: pnpm test:packed:full
 
       - run: npm stage publish ./packages/cli/dist --access public --provenance

@@ -22,7 +22,8 @@
 // is watched, and one this hook does not know the inputs of is unsure. A doubt a machine may
 // accept instead — a write under the temp directory, code a lockfile stands for, `ps` — is
 // written as the assumption it names, and only a machine that trusts skips the unit.
-// Not recorded at all: what a test reads from `process.env`, the clock, and randomness.
+// Not recorded at all: what a test reads from `process.env`, the clock, and randomness, and
+// the random token vitest keeps for each machine.
 
 import { createHash, randomUUID } from "node:crypto"
 import type { Stats } from "node:fs"
@@ -258,7 +259,7 @@ const note = (arg: unknown, facet: Facet): void => {
   if (recorder === undefined) return
   if (typeof arg === "number") return doubt("read a file by its descriptor")
   const path = pathOf(arg)
-  if (path === undefined || insideTemp(path) || transformed(path)) return
+  if (path === undefined || insideTemp(path) || transformed(path) || path === VITEST_TOKEN) return
   const pinned = pinnedEntry(path)
   if (pinned !== undefined && pinned !== path) return notePinned(pinned)
   const facets = noted.get(path) ?? new Set<Facet>()
@@ -409,6 +410,25 @@ const TRANSFORMS = ((): readonly string[] => {
 
 const transformed = (path: string): boolean =>
   TRANSFORMS.some((t) => path === t || path.startsWith(`${t}${sep}`))
+
+/** The directory vitest keeps a user's data in, found as vitest 5 finds it. */
+const userData = (): string => {
+  if (process.platform === "darwin") return join(os.homedir(), "Library/Application Support")
+  const [name, fallback] =
+    process.platform === "win32"
+      ? ["LOCALAPPDATA", "AppData/Local"]
+      : ["XDG_DATA_HOME", ".local/share"]
+  const named = process.env[name] ?? ""
+  return named === "" ? join(os.homedir(), fallback) : named
+}
+
+/**
+ * Where vitest 5 keeps the token its API server asks for, which its runner reads on every
+ * run. The token is a random value made once for each machine, and no test's result follows
+ * from it. Recorded, it failed every print on every other machine. Only this one path is
+ * left out: a file of the same name anywhere else is an input like any other.
+ */
+const VITEST_TOKEN = resolve(userData(), "vitest", ".vitest-secret-token")
 
 /**
  * Under the temp directory and outside the checkout: a checkout that itself sits under the
