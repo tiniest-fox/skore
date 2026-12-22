@@ -544,8 +544,10 @@
               write either ref.
             </li>
             <li>
-              A print ref keeps the 10 prints of each test file most recently published. Where
-              another machine pushed first, the publish fetches again, merges, and pushes once more.
+              A print ref keeps the 10 prints of each test file most recently published; a print
+              counts as published again whenever a publishing run makes it or skips on it. Tree refs
+              are never trimmed. Where another machine pushed first, the publish fetches again,
+              merges, and pushes once more; if that fails too, it gives up until the next run.
             </li>
             <li>
               A print is used only on a machine with the same OS and architecture, and a unit proof
@@ -559,7 +561,7 @@
             Syncing never fails a run. Each git call is given 10 seconds, so a remote that cannot be
             reached, does not answer or refuses the push costs at most that. The run says so in one
             line on stderr, and ends with its own exit code. A run that could not fetch does not
-            publish either.
+            publish either, and a run outside git does neither.
           </p>
           <pre
             class="term"
@@ -964,9 +966,9 @@
               each file its setupFiles and globalSetup name, and each file skore.inputs lists. A
               print says nothing of that config, since the skore run loaded its own. An edit to any
               of those files reruns every mutant and the whole dry run, and reverting the edit finds
-              the earlier results again. Where the plugin cannot read one of them, or the Vitest
-              instance does not name them, it reuses and keeps nothing, runs the whole dry run, and
-              says why.
+              the earlier results again. Where the plugin cannot read one of them, one of them
+              changed since the run started, or the Vitest instance does not name them, it reuses
+              and keeps nothing, runs the whole dry run, and says why.
             </li>
             <li>
               skore.inputs lists more files of the mutation config, from the directory Stryker runs
