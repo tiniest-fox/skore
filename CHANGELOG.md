@@ -3,7 +3,7 @@
 What changed in each version of `@tiniestfox/skore`, newest first. `README.md` says how
 each part works today.
 
-## Unreleased
+## 0.6.0 — 2026-12-22
 
 - **`--top <n>`** lists, after the run, the `<n>` files the most test files depend on, with
   how many test files depend on each. It counts every test file whose print still holds,
