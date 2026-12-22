@@ -160,9 +160,25 @@ describe("a run's settings", () => {
         coverageAnalysis: "perTest",
         skore: { label: "unit", seal: ["git", 3], store: "" },
       }),
-    ).toEqual({ label: "unit", seal: ["git"], store: undefined, root: undefined, explain: false })
+    ).toEqual({
+      label: "unit",
+      seal: ["git"],
+      store: undefined,
+      root: undefined,
+      explain: false,
+      env: [],
+      inputs: [],
+    })
     expect(
-      skoreOptionsOf({ coverageAnalysis: "perTest", skore: { root: "../..", explain: true } }),
-    ).toMatchObject({ root: "../..", explain: true })
+      skoreOptionsOf({
+        coverageAnalysis: "perTest",
+        skore: { root: "../..", explain: true, env: ["TEST_LEVEL", 1], inputs: ["fixtures.json"] },
+      }),
+    ).toMatchObject({
+      root: "../..",
+      explain: true,
+      env: ["TEST_LEVEL"],
+      inputs: ["fixtures.json"],
+    })
   })
 })

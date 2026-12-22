@@ -58,7 +58,7 @@ const dryRunIn = async (
     files: [mutated(dir)],
   }
   const timing = { timeoutFactor: 1.5, ignoreStatic: false }
-  await dryRunOf(runner, options, place, readingOf(place), timing, {
+  await dryRunOf(runner, options, { ...place, records: "records" }, readingOf(place), timing, {
     stryker: stryker ?? dir,
     sandbox: dir,
   })

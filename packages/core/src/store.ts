@@ -22,11 +22,11 @@
 // written, adopted or skipped on: its modified time is that use. A text goes when the
 // print evicted last naming it does.
 //
-// **A kill record is kept under `kills/<print key>/`**, one file per mutant: what the Stryker
+// **A kill record is kept under `kills/<key>/`**, one file per mutant: what the Stryker
 // plugin stores for a mutant a test killed, naming the prints its covering test files had
-// then. It shares the prints' key, since it is only as good as they are, and is replaced
-// whole when the same mutant is killed again. **A dry-run record is kept under
-// `dry-runs/<print key>/`** the same way, one file per test file: what the Stryker plugin
+// then. The plugin names the key: the prints' key, with what else the record depends on.
+// A record is replaced whole when the same mutant is killed again. **A dry-run record is
+// kept under `dry-runs/<key>/`** the same way, one file per test file: what the Stryker plugin
 // stores of that file's part of Stryker's dry run, replaced whole each time the file runs in one.
 
 import { spawnSync } from "node:child_process"
@@ -98,15 +98,15 @@ export interface Store {
     cwd: string,
   ) => Promise<{ readonly sha: string; readonly paths: readonly string[] } | undefined>
   /**
-   * The kill record kept under a print key for `mutant`, an identity of the caller's. Read
+   * The kill record kept under `key` for `mutant`, an identity of the caller's. Read
    * as it is called, so a caller sees the record as it stood then, whenever it awaits it.
    */
   readonly kill: (key: string, mutant: string) => Promise<string | undefined>
-  /** Keep `record` as `mutant`'s kill record under a print key, in place of any before it. */
+  /** Keep `record` as `mutant`'s kill record under `key`, in place of any before it. */
   readonly keepKill: (key: string, mutant: string, record: string) => Promise<void>
-  /** The dry-run record kept under a print key for the test file `unit`, read as it is called. */
+  /** The dry-run record kept under `key` for the test file `unit`, read as it is called. */
   readonly dryRun: (key: string, unit: string) => Promise<string | undefined>
-  /** Keep `record` as `unit`'s dry-run record under a print key, in place of any before it. */
+  /** Keep `record` as `unit`'s dry-run record under `key`, in place of any before it. */
   readonly keepDryRun: (key: string, unit: string, record: string) => Promise<void>
   /**
    * Why each unit under a print key that has prints holds none in the checkout at `cwd`:
