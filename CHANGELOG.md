@@ -3,18 +3,18 @@
 What changed in each version of `@tiniestfox/skore`, newest first. `README.md` says how
 each part works today.
 
-## Unreleased
+## 0.6.0 — 2026-12-22
 
 - **`--top <n>`** lists, after the run, the `<n>` files the most test files depend on, with
   how many test files depend on each. It counts every test file whose print still holds,
   including the ones the run skipped. Files that every one of them depends on are counted in
-  one line rather than listed.
+  one line rather than listed. (#19)
 - **A print made on one machine holds on another under Vitest 5.** Vitest keeps a random token
   for each machine, in `vitest/.vitest-secret-token` under the user's data directory, and
   every print depended on it, so `--sync` shared no print between machines. Prints now leave
   that file out. **Every existing print is discarded**, so each test file runs once more on a
   tree it has not passed on. Stryker's kill, timeout and dry-run records, which rest on
-  prints, are made again too.
+  prints, are made again too. (#21)
 
 ## 0.5.0 — 2026-12-22
 

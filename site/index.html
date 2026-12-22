@@ -850,7 +850,9 @@
           <h3>It does not see environment variables, the clock or randomness.</h3>
           <p>
             The hook does not record them, so a test whose result depends on one of them can be
-            skipped wrongly.
+            skipped wrongly. It also leaves out one file: the random token Vitest 5 keeps for each
+            machine, vitest/.vitest-secret-token under the user's data directory, which would stop a
+            print from holding on another machine.
           </p>
           <h3>Some inputs are only assumed.</h3>
           <p>

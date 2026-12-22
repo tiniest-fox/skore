@@ -56,7 +56,9 @@ script with a variable, a glob, `cd`, an assignment or more than one Node comman
 any other shell, is judged as one tool: `sh` through `exec` or `shell:`, and the shell's own
 name through `-c`.
 The hook does not record environment variables, the clock or randomness, so a test whose
-result depends on one of them can be skipped wrongly.
+result depends on one of them can be skipped wrongly. It also leaves out one file: the random
+token Vitest 5 keeps for each machine, `vitest/.vitest-secret-token` under the user's data
+directory, which would stop a print from holding on another machine.
 
 To see why a test file ran, and why it keeps no print, add `--explain`:
 
