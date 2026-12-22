@@ -270,6 +270,7 @@
               Its records are kept under a label.
               <a class="optlink" href="#opt-related"><code>--related</code></a
               >, <a class="optlink" href="#opt-explain"><code>--explain</code></a
+              >, <a class="optlink" href="#opt-top"><code>--top</code></a
               >, <a class="optlink" href="#opt-seal"><code>--seal</code></a> and
               <a class="optlink" href="#opt-label"><code>--label</code></a> apply to it, and
               <a class="optlink" href="#opt-keep-going"><code>--keep-going</code></a> runs it after
@@ -309,7 +310,8 @@
               <a class="optlink" href="#opt-keep-going"><code>--keep-going</code></a> runs it after
               a failure. <a class="optlink" href="#opt-explain"><code>--explain</code></a> names
               each spec file that ran, and says it keeps no print.
-              <a class="optlink" href="#opt-related"><code>--related</code></a> and
+              <a class="optlink" href="#opt-related"><code>--related</code></a
+              >, <a class="optlink" href="#opt-top"><code>--top</code></a> and
               <a class="optlink" href="#opt-seal"><code>--seal</code></a> do not apply to it.
             </li>
             <li>
@@ -334,6 +336,7 @@
               The recording hook does not load into it.
               <a class="optlink" href="#opt-related"><code>--related</code></a
               >, <a class="optlink" href="#opt-explain"><code>--explain</code></a
+              >, <a class="optlink" href="#opt-top"><code>--top</code></a
               >, <a class="optlink" href="#opt-seal"><code>--seal</code></a> and
               <a class="optlink" href="#opt-label"><code>--label</code></a> do not apply to it, and
               <a class="optlink" href="#opt-keep-going"><code>--keep-going</code></a> does not run
@@ -447,6 +450,37 @@
             <a class="optlink" href="#opt-no-prints"><code>--no-prints</code></a
             >.
           </p>
+          <h3>Which files the most test files depend on</h3>
+          <pre
+            class="term"
+          ><span class="ln"><span class="prompt">$</span> skore --top 2 'pnpm test'</span><span class="ln">Files the most test files depend on, of 18 test files with a print:</span><span class="ln">  19 files are behind all 18 test files</span><span class="ln">  5  packages/stryker/package.json</span><span class="ln">  4  packages/core/src/recording/allowance.ts</span></pre>
+          <p>
+            <a class="optlink" href="#opt-top"><code>--top &lt;n&gt;</code></a
+            >: after the run, list the &lt;n&gt; files the most test files depend on. The list comes
+            after the <a class="optlink" href="#opt-explain"><code>--explain</code></a> report.
+            &lt;n&gt; is a whole number of 1 or more.
+          </p>
+          <ul>
+            <li>
+              It counts every test file under the run's labels whose print holds once the run ends,
+              whether the test file ran or was skipped. A test file with no print is missing from
+              it. RSpec spec files never have one.
+            </li>
+            <li>
+              A file counts where a test file depends on its contents, so a fixture a test reads can
+              appear. A file under node_modules or outside the directory the run starts in never
+              does, and a test file does not count toward itself.
+            </li>
+            <li>
+              Files behind every counted test file are counted in the second line and not listed.
+              Files with equal counts are in path order.
+            </li>
+            <li>
+              Where no test file has a print, as under
+              <a class="optlink" href="#opt-no-prints"><code>--no-prints</code></a
+              >, it says so in one line.
+            </li>
+          </ul>
           <h3>What a print is</h3>
           <p>
             A print skips a test file when nothing it depended on has changed, on any tree. It is
@@ -468,8 +502,8 @@
             <li>A barrel file (only export … from lines) may gain names.</li>
           </ul>
           <p>
-            The report above shows both ways a file runs: a print that no longer held, and a file
-            that had none.
+            The <a class="optlink" href="#opt-explain"><code>--explain</code></a> report above shows
+            both ways a file runs: a print that no longer held, and a file that had none.
           </p>
           <h3>Tests that start tools</h3>
           <p>
@@ -504,6 +538,12 @@
                   <a class="optlink" href="#opt-seal"><code>--seal &lt;tool&gt;</code></a>
                 </td>
                 <td>a tool a test may run in a directory it made, and still be printed</td>
+              </tr>
+              <tr>
+                <td>
+                  <a class="optlink" href="#opt-top"><code>--top &lt;n&gt;</code></a>
+                </td>
+                <td>after the run, list the &lt;n&gt; files the most test files depend on</td>
               </tr>
             </tbody>
           </table>
@@ -1201,6 +1241,18 @@
               </p>
               <p class="meta">
                 default: no syncing · task: <a href="#sync">Share records between machines</a>
+              </p>
+            </div>
+          </div>
+          <div class="entry" id="opt-top">
+            <h3>--top <span class="arg">&lt;n&gt;</span></h3>
+            <div>
+              <p>
+                After the run, list the &lt;n&gt; files the most test files depend on. A whole
+                number of 1 or more.
+              </p>
+              <p class="meta">
+                default: no list · task: <a href="#why">Find out why a file ran</a>
               </p>
             </div>
           </div>

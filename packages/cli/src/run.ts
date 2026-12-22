@@ -39,6 +39,8 @@ export interface RunOptions {
   readonly related: Related | undefined
   /** Whether to say, after the run, why each test file that ran had to. */
   readonly explain: boolean
+  /** How many of the files the most test files depend on to list after the run, where asked. */
+  readonly top: number | undefined
 }
 
 /** The key an unclaimed stage's pass on `tree` is kept under. */
@@ -118,6 +120,36 @@ export const explained = (finished: readonly Finished[]): string => {
   return rows.length === 0 ? "" : `\nWhy each test file ran:\n${rows.toSorted().join("")}`
 }
 
+const counted = (n: number, noun: string): string => `${String(n)} ${noun}${n === 1 ? "" : "s"}`
+
+/**
+ * The `top` files the most test files depend on, of every test file whose print holds, ran or
+ * skipped. The files behind all of them would fill the list, so one line counts those. A
+ * test file does not count toward itself.
+ */
+export const mostDependedOn = (finished: readonly Finished[], top: number): string => {
+  // By test file, so one that two labels share counts once.
+  const byUnit = new Map<string, Set<string>>()
+  for (const [unit, files] of finished.flatMap(({ dependencies }) => [...dependencies]))
+    byUnit.set(unit, new Set([...(byUnit.get(unit) ?? []), ...files]))
+  if (byUnit.size === 0) return "\n--top: no test file has a print to count\n"
+  const counts = new Map<string, number>()
+  for (const [unit, files] of byUnit)
+    for (const file of files) if (file !== unit) counts.set(file, (counts.get(file) ?? 0) + 1)
+  const ranked = [...counts]
+    .filter(([, count]) => count < byUnit.size)
+    .toSorted(([a, x], [b, y]) => y - x || (a < b ? -1 : 1))
+    .slice(0, top)
+  const shared = [...counts.values()].filter((count) => count === byUnit.size).length
+  const all = byUnit.size === 1 ? "that test file" : `all ${String(byUnit.size)} test files`
+  const width = String(ranked[0]?.[1] ?? "").length
+  return [
+    `\nFiles the most test files depend on, of ${counted(byUnit.size, "test file")} with a print:\n`,
+    `  ${counted(shared, "file")} ${shared === 1 ? "is" : "are"} behind ${all}\n`,
+    ...ranked.map(([file, count]) => `  ${String(count).padStart(width)}  ${file}\n`),
+  ].join("")
+}
+
 export const run = async (stages: readonly Stage[], options: RunOptions): Promise<number> => {
   const sessions = new Map<string, Session>()
   const sessionFor = async (plugin: RunnerPlugin, stage: Stage): Promise<Session> => {
@@ -134,6 +166,7 @@ export const run = async (stages: readonly Stage[], options: RunOptions): Promis
       sealed: options.sealed,
       profiles: options.plugins.flatMap((p) => p.profile ?? []),
       explain: options.explain,
+      dependencies: options.top !== undefined,
     })
     sessions.set(label, made)
     return made
@@ -199,6 +232,7 @@ export const run = async (stages: readonly Stage[], options: RunOptions): Promis
   } finally {
     const finished = await Promise.all([...sessions.values()].map((s) => s.finish()))
     if (options.explain && options.prints) say(explained(finished))
+    if (options.top !== undefined) say(mostDependedOn(finished, options.top))
   }
   if (tally.failed.length === 0) return 0
   say(`\nFailed: ${tally.failed.map((command) => `\`${command}\``).join(", ")}\n`)

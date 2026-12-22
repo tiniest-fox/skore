@@ -11,6 +11,7 @@ options:
   --label <name>         what units and prints are kept under (default: the stage's own)
   --seal <tool>          a tool a test may run in a directory it made and still be printed; repeatable
   --explain              after the run, say why each test file that ran had to
+  --top <n>              after the run, list the <n> files the most test files depend on
   --no-prints            record nothing, and skip on no print
   --no-units             keep no unit proofs
   --no-pass-cache        run every unclaimed stage, even on a tree it passed on
@@ -43,6 +44,8 @@ export interface Parsed {
   readonly keepGoing: boolean
   readonly store: string | undefined
   readonly explain: boolean
+  /** How many of the files the most test files depend on to list, where asked. */
+  readonly top: number | undefined
   /** The git remote records are fetched from and published to, where one is named. */
   readonly sync: string | undefined
 }
@@ -66,6 +69,7 @@ export const VALUED: ReadonlySet<string> = new Set([
   "--base",
   "--store",
   "--sync",
+  "--top",
 ])
 
 /** The arguments as options and commands; refused, saying why, where one is malformed. */
@@ -96,6 +100,9 @@ export const parse = (args: readonly string[]): Parsed => {
   const select = one("--select")
   if (select !== undefined && !switches.has("--related"))
     throw new Refused("--select needs --related")
+  const top = one("--top")
+  if (top !== undefined && (!/^\d+$/.test(top) || Number(top) === 0))
+    throw new Refused(`--top ${top}: a whole number of 1 or more`)
   return {
     commands,
     label: one("--label"),
@@ -113,6 +120,7 @@ export const parse = (args: readonly string[]): Parsed => {
     keepGoing: switches.has("--keep-going"),
     store: one("--store"),
     explain: switches.has("--explain"),
+    top: top === undefined ? undefined : Number(top),
     sync: one("--sync"),
   }
 }

@@ -169,6 +169,7 @@ const main = async (args: readonly string[]): Promise<number> => {
     keepGoing: parsed.keepGoing,
     related,
     explain: parsed.explain,
+    top: parsed.top,
   })
   if (code === 0 && tree !== undefined) await store.passedOn(name, root, tree)
   if (shared !== undefined) {

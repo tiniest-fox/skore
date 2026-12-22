@@ -4,7 +4,7 @@
 // pass line gives.
 
 import { spawnSync } from "node:child_process"
-import { readdirSync, readFileSync, writeFileSync } from "node:fs"
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 import { skore, project } from "./support/project.ts"
@@ -134,6 +134,100 @@ test("d", () => writeFileSync("out.txt", "x"))
         "",
       ].join("\n"),
     )
+  })
+})
+
+/** `FILES` with a setup file every test file runs, and `b.js` behind two of them. */
+const COUNTED: Record<string, string> = {
+  ...FILES,
+  "vitest.config.js": `export default { test: { include: ["*.test.js"], setupFiles: ["./setup.js"] } }\n`,
+  "setup.js": "globalThis.ready = true\n",
+  "a.test.js": `import { expect, test } from "vitest"
+import { dep } from "dep"
+import { a } from "./a.js"
+import { b } from "./b.js"
+test("a", () => expect(a() + b() + dep).toBe(4))
+`,
+  "c.test.js": `import { existsSync, readFileSync } from "node:fs"
+import { expect, test } from "vitest"
+test("c", () => {
+  expect(existsSync("missing.json")).toBe(false)
+  expect(() => readFileSync("missing.txt")).toThrow()
+  expect(readFileSync(process.env.OUTSIDE, "utf8")).toBe("outside")
+  expect(JSON.parse(readFileSync("data.json", "utf8")).c).toBe(3)
+})
+`,
+}
+
+const HEADER = "\nFiles the most test files depend on,"
+
+describe("skore --top", () => {
+  it("lists the files the most test files depend on, the same whether they ran or were skipped", () => {
+    const dir = project(COUNTED, true)
+    mkdirSync(join(dir, "node_modules", "dep"))
+    writeFileSync(
+      join(dir, "node_modules", "dep", "package.json"),
+      `{ "name": "dep", "type": "module", "exports": "./index.js" }\n`,
+    )
+    writeFileSync(join(dir, "node_modules", "dep", "index.js"), "export const dep = 1\n")
+    const outside = join(project({}), "outside.txt")
+    writeFileSync(outside, "outside")
+    const run = (...args: readonly string[]) =>
+      skore(dir, [...args, "--", "vitest", "run"], { OUTSIDE: outside }).stdout
+
+    const first = run("--top", "10")
+    expect(counts(first)).toBe("3 ran, 0 already proven")
+    const list = first.slice(first.indexOf(HEADER))
+    // Behind all three: the config, the setup file and `package.json`.
+    expect(list).toBe(
+      [
+        `${HEADER} of 3 test files with a print:`,
+        "  3 files are behind all 3 test files",
+        "  2  b.js",
+        "  1  a.js",
+        "  1  data.json",
+        "",
+      ].join("\n"),
+    )
+
+    const plain = run()
+    expect(counts(plain)).toBe("0 ran, 3 already proven")
+    expect(plain).not.toContain(HEADER)
+    expect(run("--top", "10")).toBe(plain + list)
+    expect(run("--top", "1")).toBe(plain + list.replace(/ {2}1 {2}.*\n/g, ""))
+  })
+
+  it("comes after the --explain report and before the failing stages", () => {
+    const dir = project({ ...FILES, "a.js": "export const a = () => 2\n" }, true)
+    const ran = skore(dir, ["--keep-going", "--explain", "--top", "1", "--", "vitest", "run"])
+    expect(ran.status).toBe(1)
+    const at = ["\nWhy each test file ran:", `${HEADER} of 2 test files`, "\nFailed: "].map((t) =>
+      ran.stdout.indexOf(t),
+    )
+    expect(at).not.toContain(-1)
+    expect(at).toEqual(at.toSorted((x, y) => x - y))
+  })
+
+  it("says in one line that there is no print to count", () => {
+    const { stdout } = skore(project(FILES, true), ["--no-prints", "--top", "10", "pnpm test"])
+    expect(stdout).toMatch(/3 ran, 0 already proven\n\n--top: no test file has a print to count\n$/)
+  })
+
+  it("refuses a value that is not a whole number of 1 or more, before anything runs", () => {
+    const dir = project(FILES, true)
+    const refused = (...args: readonly string[]) => {
+      const { status, stdout, stderr } = skore(dir, args)
+      return { status, stdout, stderr }
+    }
+    for (const value of ["0", "ten", "1.5", "-1"])
+      expect(refused("--top", value, "pnpm lint")).toEqual({
+        status: 2,
+        stdout: "",
+        stderr: `skore: --top ${value}: a whole number of 1 or more\n`,
+      })
+    const missing = { status: 2, stdout: "", stderr: "skore: --top needs a value\n" }
+    expect(refused("pnpm lint", "--top")).toEqual(missing)
+    expect(refused("--top", "--", "pnpm", "lint")).toEqual(missing)
   })
 })
 
