@@ -15,6 +15,9 @@ Orkestra, the `verify` check (`.orkestra/checks/verify.sh`) runs both.
 another machine already proved, and publish what they prove to the public repository: paths
 under your home directory, and the text of source files you have not pushed. `pnpm
 verify:full` and `pnpm test:packed:full` run everything, without skore, and publish nothing.
+`pnpm test:packed` leaves out all but two of the Stryker flows, so a fault only the packed
+Stryker plugin has can first show in `pnpm test:packed:full`: run that after a change to how
+the plugin is bundled.
 On GitHub, pull requests run the first pair and only fetch; `main` and the release run the
 `:full` pair, so a file skore wrongly skipped shows there.
 

@@ -1,26 +1,115 @@
 // The Stryker plugin, on real Stryker: a project's tests run through skore under a label,
 // then Stryker runs with `"testRunner": "skore"` and that label, and each case reads which
-// mutants the second Stryker run reused, which test files its dry run ran, how it planned
-// each mutant, and what the `skore` reporter printed.
+// mutants a later run reused, which test files its dry run ran, how it planned each mutant,
+// and what the `skore` reporter printed.
+//
+// A Stryker run costs seconds however few its mutants, so cases share runs. One project holds
+// a module for each rule, since what one module's tests depend on says nothing of another's:
+// one edit to each, then one run, shows every rule at once. A rule that turns on a config, an
+// environment variable or where the records are is shown by a replay: the plugins alone, on
+// what the real run just made here planned and found (see `support/stryker-replay.ts`).
+//
+// `pnpm test:packed` sets `SKORE_TEST_STRYKER_FEW`, which leaves only the first two cases:
+// that the packed plugin loads into Stryker, reuses, and reruns after an edit.
+// `pnpm test:packed:full` runs them all against the package.
 
 import { spawnSync } from "node:child_process"
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
-import { linkModules, ownEnv, project, REPO, skore } from "./support/project.ts"
+import { linkModules } from "./support/project.ts"
+import {
+  configOf,
+  copyOf,
+  edit,
+  LABEL,
+  lendRun,
+  mutated,
+  ONE_WORKER,
+  type Outcomes,
+  type Ran,
+  replay,
+  stryker,
+  tests,
+  unplugged,
+} from "./support/stryker.ts"
 
-/** The plugin Stryker loads: the source, or the published package's where `SKORE_TEST_STRYKER` names it. */
-const PLUGIN =
-  process.env["SKORE_TEST_STRYKER"] ?? join(REPO, "packages", "stryker", "src", "plugin.ts")
+const FEW = (process.env["SKORE_TEST_STRYKER_FEW"] ?? "") !== ""
 
-const STRYKER = join(REPO, "node_modules", "@stryker-mutator", "core", "bin", "stryker.js")
+/** A run several cases start from, made once, by the first that asks for it. */
+const once = <T>(make: () => Promise<T>): (() => Promise<T>) => {
+  let made: Promise<T> | undefined
+  return () => (made ??= make())
+}
 
-const LABEL = "unit"
+/**
+ * Added to a test file: a second's wait before its tests in the dry run of a Stryker run
+ * `SLOWLY` is given to, a dry run being one that sets no hit count. Stryker counts it as overhead, not as a test's time. The time limits of two
+ * separate runs are compared, whose own overhead differs by hundreds of milliseconds on a busy
+ * machine; a reused limit's margin is a share of the overhead, so two such files make it over
+ * a second.
+ */
+const SLOW_START = `import { beforeAll as before } from "vitest"
+before(async () => {
+  const stryker = globalThis.__stryker__
+  if (process.env.SLOW_START && stryker && stryker.hitCount === undefined) await new Promise((resolve) => setTimeout(resolve, 1000))
+})
+`
 
-const FILES: Record<string, string> = {
+const SLOWLY = { env: { SLOW_START: "1" } }
+
+/** A test file whose one test, `name`, runs `body`, with `imported` from `src/<module>.js`. */
+const using = (name: string, module: string, imported: string, body: string): string =>
+  `import { beforeAll, expect, test } from "vitest"
+import { ${imported} } from "../src/${module}.js"
+import { ran } from "./ran.js"
+test("${name}", () => {
+  ran("${name}")
+  ${body}
+})
+`
+
+const SHARED_FILES = {
   "package.json": `${JSON.stringify({ type: "module" })}\n`,
+  // Notes a test in the file `DRY_LOG` names where Stryker runs it in its dry run, which
+  // sets no hit count. skore's own run sets no `DRY_LOG`, so it writes nothing there.
+  "test/ran.js": `import { appendFileSync } from "node:fs"
+export const ran = (name) => {
+  const log = process.env.DRY_LOG
+  const stryker = globalThis.__stryker__
+  if (log && stryker && stryker.hitCount === undefined) appendFileSync(log, \`\${name}\\n\`)
+}
+`,
+  "src/sub.js": "export function sub(a, b) {\n  return a - b\n}\n",
+}
+
+const BIG = `export function big(n) {
+  throw new Error("too big")
+}
+`
+const PICK = `export function pick(n) {
+  return n > 100 ? big(n) : n
+}
+`
+
+/** One module for each rule, each with its own tests, and a mutation config of several files. */
+const FILES: Readonly<Record<string, string>> = {
+  ...SHARED_FILES,
   "vitest.config.js": `export default { test: { include: ["test/**/*.test.js"] } }\n`,
+  // The mutation config the replays edit: it imports a file and names a setup file.
+  "vitest.mutate.config.js": `import { include } from "./shared.js"
+export default { test: { include, setupFiles: ["./setup.js"] } }
+`,
+  "shared.js": `export const include = ["test/**/*.test.js"]\n`,
+  "setup.js": "// Runs before each test file.\n",
+  "fixture.json": "{}\n",
+  "vitest.isolate.config.js": `export default { test: { include: ["test/**/*.test.js"], isolate: !process.env.SHARE } }\n`,
+  "notes.txt": "Nothing a test reads.\n",
+
+  "test/sub.test.js": using("sub", "sub", "sub", "expect(sub(3, 1)).toBe(2)") + SLOW_START,
+
+  // A helper two test files load through a module that does not change with it.
   "src/helper.js": "export const double = (n) => {\n  return n * 2\n}\n",
   "src/math.js": `import { double } from "./helper.js"
 
@@ -38,268 +127,56 @@ export function unused(n) {
   return n - 1
 }
 `,
-  "test/math.test.js": `import { expect, test } from "vitest"
-import { add, THREE } from "../src/math.js"
-import { ran } from "./ran.js"
-test("add", () => {
-  ran("math")
-  expect(add(1, 2)).toBe(THREE)
+  "test/math.test.js":
+    using("math", "math", "add, THREE", "expect(add(1, 2)).toBe(THREE)") + SLOW_START,
+  "test/quad.test.js": using("quad", "math", "quad", "expect(quad(1)).toBeGreaterThan(0)"),
+
+  // A file that gains a comment.
+  "src/area.js": "export function area(a) {\n  return a * a\n}\n",
+  "test/area.test.js": using("area", "area", "area", "expect(area(3)).toBe(9)"),
+
+  // A function no unmutated run calls, in the mutated file and out of it.
+  "src/pick.js": `${PICK}\n${BIG}`,
+  "test/pick.test.js": using("pick", "pick", "pick", "expect(pick(5)).toBe(5)"),
+  "src/pickfar.js": `import { big } from "./big.js"\n\n${PICK}`,
+  "src/big.js": BIG,
+  "test/pickfar.test.js": using("pickfar", "pickfar", "pick", "expect(pick(5)).toBe(5)"),
+
+  // Two test files that cover one function, of which one asserts nothing.
+  "src/plus.js": "export function plus(a, b) {\n  return a + b\n}\n",
+  "test/adds.test.js": using("adds", "plus", "plus", "expect(plus(1, 2)).toBe(3)"),
+  "test/calls.test.js": using("calls", "plus", "plus", "plus(1, 2)"),
+
+  // Mutants that never end.
+  "src/count.js": `export function count(n) {
+  let i = 0
+  while (i < n) {
+    i++
+  }
+  return i
+}
+`,
+  "test/count.test.js": using("count", "count", "count", "expect(count(3)).toBe(3)"),
+}
+
+const SUBTRACTED: Outcomes = { "src/sub.js:1 {}": "Killed", "src/sub.js:2 a + b": "Killed" }
+
+const COUNTED: Outcomes = {
+  "src/count.js:1 {}": "Killed",
+  "src/count.js:3 false": "Killed",
+  "src/count.js:3 {}": "Timeout",
+  "src/count.js:4 i--": "Timeout",
+}
+
+const picked = (file: string, line: number): Outcomes => ({
+  [`src/${file}.js:${String(line)} {}`]: "Killed",
+  [`src/${file}.js:${String(line + 1)} true`]: "Killed",
+  [`src/${file}.js:${String(line + 1)} false`]: "Survived",
 })
-`,
-  "test/quad.test.js": `import { expect, test } from "vitest"
-import { quad } from "../src/math.js"
-import { ran } from "./ran.js"
-test("quad", () => {
-  ran("quad")
-  expect(quad(1)).toBeGreaterThan(0)
-})
-`,
-  "src/sub.js": "export function sub(a, b) {\n  return a - b\n}\n",
-  "test/sub.test.js": `import { expect, test } from "vitest"
-import { sub } from "../src/sub.js"
-import { ran } from "./ran.js"
-test("sub", () => {
-  ran("sub")
-  expect(sub(3, 1)).toBe(2)
-})
-`,
-  // Notes a test in the file `DRY_LOG` names where Stryker runs it in its dry run, which
-  // sets no hit count. skore's own run sets no `DRY_LOG`, so it writes nothing there.
-  "test/ran.js": `import { appendFileSync } from "node:fs"
-export const ran = (name) => {
-  const log = process.env.DRY_LOG
-  const stryker = globalThis.__stryker__
-  if (log && stryker && stryker.hitCount === undefined) appendFileSync(log, \`\${name}\\n\`)
-}
-`,
-  "notes.txt": "Nothing a test reads.\n",
-}
-
-/**
- * A vitest config with `isolate: false` and test files run in the order of their names. skore's
- * run gives each its own worker, so no print names another's test file; Stryker runs them all in one.
- */
-const SHARED = `class ByName {
-  async shard(files) { return files }
-  async sort(files) { return [...files].sort((x, y) => x.moduleId.localeCompare(y.moduleId)) }
-}
-export default {
-  test: { include: ["test/**/*.test.js"], isolate: false, maxWorkers: 4, sequence: { sequencer: ByName } },
-}
-`
-
-const config = (dir: string, skoreOptions: object | undefined, extra: object = {}): void => {
-  const value = {
-    testRunner: "skore",
-    plugins: ["@stryker-mutator/vitest-runner", PLUGIN],
-    coverageAnalysis: "perTest",
-    mutate: ["src/**/*.js"],
-    reporters: ["json", "skore"],
-    jsonReporter: { fileName: "report.json" },
-    concurrency: 2,
-    ...(skoreOptions === undefined ? {} : { skore: skoreOptions }),
-    ...extra,
-  }
-  writeFileSync(join(dir, "stryker.config.json"), `${JSON.stringify(value)}\n`)
-}
-
-/** What became of each mutant, by its file, line and replacement: `reused`, or its status. */
-type Outcomes = Readonly<Record<string, string>>
-
-interface Mutated {
-  /** The reporter's closing line. */
-  readonly line: string
-  /** The lines the reporter printed after it. */
-  readonly explained: readonly string[]
-  readonly outcomes: Outcomes
-  /** The tests its dry run ran, by the name each passes to `ran`, sorted. */
-  readonly dry: readonly string[]
-  readonly planned: Planned
-}
-
-/** How Stryker planned each mutant: the tests it named as covering it, and whether it was static. */
-type Planned = Readonly<
-  Record<string, { readonly coveredBy: readonly string[]; readonly static: boolean }>
->
-
-const field = (value: unknown, name: string): unknown =>
-  typeof value === "object" && value !== null ? Reflect.get(value, name) : undefined
-
-const outcomesIn = (dir: string): Outcomes => {
-  const report: unknown = JSON.parse(readFileSync(join(dir, "report.json"), "utf8"))
-  const outcomes: Record<string, string> = {}
-  for (const [file, of] of Object.entries(field(report, "files") ?? {})) {
-    const mutants = field(of, "mutants")
-    for (const m of Array.isArray(mutants) ? mutants : []) {
-      const line = String(field(field(field(m, "location"), "start"), "line"))
-      const status = String(field(m, "status"))
-      const reason = field(m, "statusReason")
-      const reused = typeof reason === "string" && reason.startsWith("reused by skore: ")
-      outcomes[`${file}:${line} ${String(field(m, "replacement"))}`] = !reused
-        ? status
-        : status === "Killed"
-          ? "reused"
-          : `reused ${status}`
-    }
-  }
-  return outcomes
-}
-
-/** Each mutant of the report in `dir`, as Stryker planned it, its tests named by file and name. */
-const plannedIn = (dir: string): Planned => {
-  const report: unknown = JSON.parse(readFileSync(join(dir, "report.json"), "utf8"))
-  const names = new Map<string, string>()
-  for (const [file, of] of Object.entries(field(report, "testFiles") ?? {})) {
-    const each = field(of, "tests")
-    for (const t of Array.isArray(each) ? each : [])
-      names.set(String(field(t, "id")), `${file}#${String(field(t, "name"))}`)
-  }
-  const planned: Record<string, { coveredBy: readonly string[]; static: boolean }> = {}
-  for (const [file, of] of Object.entries(field(report, "files") ?? {})) {
-    const mutants = field(of, "mutants")
-    for (const m of Array.isArray(mutants) ? mutants : []) {
-      const line = String(field(field(field(m, "location"), "start"), "line"))
-      const covered = field(m, "coveredBy")
-      planned[`${file}:${line} ${String(field(m, "replacement"))}`] = {
-        coveredBy: (Array.isArray(covered) ? covered : [])
-          .map((id) => names.get(String(id)) ?? String(id))
-          .toSorted(),
-        static: field(m, "static") === true,
-      }
-    }
-  }
-  return planned
-}
-
-/**
- * A Stryker reporter that writes the time limit Stryker planned for each mutant it runs to
- * `limits.json`, by its file, line and replacement.
- */
-const LIMITS_REPORTER = `import { writeFileSync } from "node:fs"
-import { relative } from "node:path"
-function create() {
-  return {
-    onMutationTestingPlanReady({ mutantPlans }) {
-      const limits = {}
-      for (const plan of mutantPlans) {
-        // A mutant Stryker settles without running it has no limit that matters: an early
-        // result, or a run of no test, which it reports as not covered.
-        const filter = plan.runOptions && plan.runOptions.testFilter
-        if (plan.plan !== "Run" || (filter && filter.length === 0)) continue
-        const m = plan.mutant
-        limits[\`\${relative(process.cwd(), m.fileName)}:\${m.location.start.line + 1} \${m.replacement}\`] = plan.runOptions.timeout
-      }
-      writeFileSync("limits.json", JSON.stringify(limits))
-    },
-  }
-}
-create.inject = []
-export const strykerPlugins = [{ kind: "Reporter", name: "limits", factory: create }]
-`
-
-/** The time limit Stryker planned for each mutant, as the `limits` reporter wrote it in `dir`. */
-const limitsIn = (dir: string): Readonly<Record<string, number>> => {
-  const value: unknown = JSON.parse(readFileSync(join(dir, "limits.json"), "utf8"))
-  const limits: Record<string, number> = {}
-  for (const [mutant, limit] of Object.entries(
-    typeof value === "object" && value !== null ? value : {},
-  ))
-    if (typeof limit === "number") limits[mutant] = limit
-  return limits
-}
-
-/** The entries of `list` but `left`, where it is a list. */
-const without = (list: unknown, left: string): unknown[] =>
-  Array.isArray(list) ? list.filter((entry) => entry !== left) : []
-
-/**
- * Stryker run once in `dir` with `"testRunner": "vitest"` and no skore plugin, every other
- * plugin and reporter kept, and how it planned each mutant.
- */
-const unplugged = (dir: string): Planned => {
-  const path = join(dir, "stryker.config.json")
-  const mine = readFileSync(path, "utf8")
-  const value: unknown = JSON.parse(mine)
-  writeFileSync(
-    path,
-    JSON.stringify({
-      ...(typeof value === "object" ? value : {}),
-      testRunner: "vitest",
-      plugins: without(field(value, "plugins"), PLUGIN),
-      reporters: without(field(value, "reporters"), "skore"),
-      skore: undefined,
-    }),
-  )
-  try {
-    stryker(dir)
-    return plannedIn(dir)
-  } finally {
-    writeFileSync(path, mine)
-  }
-}
-
-/** Stryker run in `dir` as the project's own, with `env` added to its environment and `args` to its command line, and what it reported. */
-const stryker = (
-  dir: string,
-  env: NodeJS.ProcessEnv = {},
-  args: readonly string[] = [],
-): Mutated => {
-  const log = `${dir}.dry.log`
-  rmSync(log, { force: true })
-  const ran = spawnSync(process.execPath, [STRYKER, "run", ...args], {
-    cwd: dir,
-    encoding: "utf8",
-    env: { ...ownEnv(), ...env, DRY_LOG: log },
-  })
-  if (ran.status !== 0)
-    throw new Error(`stryker exited ${String(ran.status)}:\n${ran.stdout}${ran.stderr}`)
-  const dry = existsSync(log)
-    ? readFileSync(log, "utf8")
-        .split("\n")
-        .filter((l) => l !== "")
-        .toSorted()
-    : []
-  const lines = ran.stdout.split("\n")
-  const at = lines.findIndex((l) => l.startsWith("skore: "))
-  const line = lines[at] ?? ran.stdout
-  const rest = at < 0 ? [] : lines.slice(at + 1)
-  const end = rest.findIndex((l, i) => i > 0 && !l.startsWith("  "))
-  const explained =
-    rest[0] === "Why each mutant ran:" ? rest.slice(0, end < 0 ? undefined : end) : []
-  return { line, explained, outcomes: outcomesIn(dir), dry, planned: plannedIn(dir) }
-}
-
-const gitIn = (cwd: string, ...args: readonly string[]): void => {
-  const ran = spawnSync("git", args, { cwd, encoding: "utf8" })
-  if (ran.status !== 0) throw new Error(`git ${args.join(" ")}: ${ran.stderr}`)
-}
-
-const tests = (dir: string, more: readonly string[] = []): void => {
-  const ran = skore(dir, [...more, "--label", LABEL, "--", "vitest", "run"])
-  if (ran.status !== 0)
-    throw new Error(`skore exited ${String(ran.status)}:\n${ran.stdout}${ran.stderr}`)
-}
-
-const edit = (dir: string, file: string, from: string, to: string): void => {
-  const path = join(dir, file)
-  const text = readFileSync(path, "utf8")
-  if (!text.includes(from)) throw new Error(`${file} has no ${from}`)
-  writeFileSync(path, text.replace(from, to))
-}
-
-/** A project of `files` with its tests run through skore and Stryker run once. */
-const mutated = (
-  files: Readonly<Record<string, string>> = FILES,
-  skoreOptions: object = {},
-  extra: object = {},
-): { readonly dir: string; readonly first: Mutated } => {
-  const dir = project(files, true)
-  config(dir, { label: LABEL, store: ".store", ...skoreOptions }, extra)
-  tests(dir)
-  return { dir, first: stryker(dir) }
-}
 
 const FIRST: Outcomes = {
+  ...SUBTRACTED,
+  ...COUNTED,
   "src/helper.js:1 {}": "Killed",
   "src/helper.js:2 n / 2": "Survived",
   "src/math.js:3 1 - 2": "Killed",
@@ -308,185 +185,334 @@ const FIRST: Outcomes = {
   "src/math.js:9 {}": "Killed",
   "src/math.js:13 {}": "NoCoverage",
   "src/math.js:14 n + 1": "NoCoverage",
-  "src/sub.js:1 {}": "Killed",
-  "src/sub.js:2 a + b": "Killed",
+  "src/area.js:1 {}": "Killed",
+  "src/area.js:2 a / a": "Killed",
+  ...picked("pick", 1),
+  "src/pick.js:5 {}": "NoCoverage",
+  'src/pick.js:6 ""': "NoCoverage",
+  ...picked("pickfar", 3),
+  "src/big.js:1 {}": "NoCoverage",
+  'src/big.js:2 ""': "NoCoverage",
+  "src/plus.js:1 {}": "Killed",
+  "src/plus.js:2 a - b": "Killed",
 }
 
-/** Every kill of `FIRST` reused. `1 + 2` is a static mutant, which always runs. */
-const REUSED_ALL: Outcomes = {
-  ...FIRST,
-  "src/helper.js:1 {}": "reused",
-  "src/math.js:5 {}": "reused",
-  "src/math.js:6 a - b": "reused",
-  "src/math.js:9 {}": "reused",
-  "src/sub.js:1 {}": "reused",
-  "src/sub.js:2 a + b": "reused",
-}
-
-/** The outcome of `pick.js`'s mutant `n > 100 → true`, wherever its line is. */
-const pickTrue = (o: Outcomes): string | undefined =>
-  Object.entries(o).find(([k]) => k.startsWith("src/pick.js:") && k.endsWith(" true"))?.[1]
-
-/** A test file whose one test, `name`, runs `body`, with `imports` from `sub.js` or `rules.js`. */
-const using = (name: string, imports: string, body: string): string =>
-  `import { expect, test } from "vitest"\nimport { ${imports} } from "../src/${imports === "sub" ? "sub" : "rules"}.js"\nimport { ran } from "./ran.js"\ntest("${name}", () => {\n  ran("${name}")\n  ${body}\n})\n`
-
-describe("skore's Stryker plugin", () => {
-  it(
-    "reuses every kill and every test file's dry run on a second run with nothing changed",
-    { timeout: 180_000 },
-    () => {
-      const { dir, first } = mutated()
-      expect(first.outcomes).toEqual(FIRST)
-      expect(first.dry).toEqual(["math", "quad", "sub"])
-      expect(first.line).toBe(
-        "skore: 0 kills reused, 8 mutants ran, dry run reused for 0 of 3 test files",
-      )
-
-      const second = stryker(dir)
-      expect(second.outcomes).toEqual(REUSED_ALL)
-      expect(second.dry).toEqual([])
-      expect(second.line).toBe(
-        "skore: 6 kills reused, 2 mutants ran, dry run reused for 3 of 3 test files",
-      )
-      // Every mutant planned with the covering tests, and as static, as a full dry run has it.
-      expect(second.planned).toEqual(first.planned)
-      expect(second.planned).toEqual(unplugged(dir))
-    },
+/** `outcomes` with every kill and timeout reused. `1 + 2` is a static mutant, which always runs. */
+const reusedIn = (outcomes: Outcomes): Outcomes =>
+  Object.fromEntries(
+    Object.entries(outcomes).map(([mutant, outcome]) => {
+      if (mutant === "src/math.js:3 1 - 2") return [mutant, outcome]
+      return [
+        mutant,
+        outcome === "Killed" ? "reused" : outcome === "Timeout" ? "reused Timeout" : outcome,
+      ]
+    }),
   )
 
-  it(
-    "runs in the dry run only the test files an edit broke, and renames kept coverage past a mutant added before it",
-    { timeout: 180_000 },
-    () => {
-      const { dir } = mutated()
-      // `helper.js` comes first in Stryker's ids: its new mutants renumber every later one.
-      edit(dir, "src/helper.js", "return n * 2", "return n * 2 + 0")
-      tests(dir)
-      const after = stryker(dir)
-      expect(after.dry).toEqual(["math", "quad"])
-      expect(after.line).toMatch(/, dry run reused for 1 of 3 test files$/u)
-      expect(after.planned["src/sub.js:2 a + b"]).toEqual({
-        coveredBy: ["test/sub.test.js#sub"],
-        static: false,
-      })
-      expect(after.planned).toEqual(unplugged(dir))
-    },
+const SKORE = { label: LABEL, store: ".store" }
+
+/**
+ * The project of `FILES` after its first Stryker run. No case changes it: each works in a copy.
+ * Every mutant costs each run of it a run of Vitest: the mutator the cases do not read is off.
+ */
+const finished = once(() =>
+  mutated(
+    FILES,
+    configOf({ ...SKORE, explain: true }, { mutator: { excludedMutations: ["EqualityOperator"] } }),
+    FEW ? {} : SLOWLY,
+  ),
+)
+
+/** Stryker run a second time there. */
+const unchanged = once(async () => stryker(copyOf((await finished()).dir), { args: ONE_WORKER }))
+
+const ALL =
+  "skore: 16 kills and 2 timeouts reused, 4 mutants ran, dry run reused for 9 of 9 test files"
+const NONE = "skore: 0 kills reused, 22 mutants ran, dry run reused for 0 of 9 test files"
+const EVERY = ["adds", "area", "calls", "count", "math", "pick", "pickfar", "quad", "sub"]
+
+/** One edit for each rule, the tests run through skore, and a test file added after that. */
+const edited = once(async () => {
+  const dir = copyOf((await finished()).dir)
+  edit(dir, "notes.txt", "Nothing", "Still nothing")
+  // `helper.js` comes before most files in Stryker's ids: its new mutant renumbers theirs.
+  edit(dir, "src/helper.js", "return n * 2", "return n * 2 + 0")
+  edit(dir, "src/area.js", "}\n", "}\n// a comment\n")
+  // `pick` never called `big`, so the prints of its tests still hold and skore skips them.
+  edit(dir, "src/pick.js", 'throw new Error("too big")', "return n")
+  edit(dir, "src/big.js", 'throw new Error("too big")', "return n")
+  edit(dir, "test/adds.test.js", "expect(plus(1, 2))", "expect(1 + 2)")
+  edit(dir, "test/count.test.js", "count(3)).toBe(3)", "count(4)).toBe(4)")
+  writeFileSync(join(dir, "src/triple.js"), "export const triple = (n) => {\n  return n * 3\n}\n")
+  const triples = using("triple", "triple", "triple", "expect(triple(2)).toBe(6)")
+  writeFileSync(join(dir, "test/triple.test.js"), triples)
+  // Covers `sub`, whose kills are another's, and asserts nothing.
+  writeFileSync(join(dir, "test/joins.test.js"), using("joins", "sub", "sub", "sub(3, 1)"))
+  await tests(dir)
+  // No skore run has seen this one, so it has no print.
+  writeFileSync(
+    join(dir, "test/again.test.js"),
+    using("again", "sub", "sub", "expect(sub(5, 1)).toBe(4)"),
   )
-
-  it(
-    "runs a test file added since the last skore run in the dry run, and plans its coverage",
-    { timeout: 180_000 },
-    () => {
-      const { dir } = mutated()
-      writeFileSync(
-        join(dir, "test/again.test.js"),
-        `import { expect, test } from "vitest"\nimport { sub } from "../src/sub.js"\nimport { ran } from "./ran.js"\ntest("again", () => {\n  ran("again")\n  expect(sub(5, 1)).toBe(4)\n})\n`,
-      )
-      const after = stryker(dir)
-      expect(after.dry).toEqual(["again"])
-      expect(after.line).toMatch(/, dry run reused for 3 of 4 test files$/u)
-      expect(after.planned["src/sub.js:2 a + b"]).toEqual({
-        coveredBy: ["test/again.test.js#again", "test/sub.test.js#sub"],
-        static: false,
-      })
-      expect(after.planned).toEqual(unplugged(dir))
-    },
-  )
-
-  /** Each mutant whose time limit the last Stryker run in `dir` planned shorter than a run without the plugin does. */
-  const shortened = (dir: string): readonly unknown[] => {
-    const plugged = limitsIn(dir)
-    unplugged(dir)
-    const full = limitsIn(dir)
-    expect(Object.keys(plugged).toSorted()).toEqual(Object.keys(full).toSorted())
-    return Object.entries(full).flatMap(([mutant, limit]) => {
-      const reusedLimit = plugged[mutant] ?? 0
-      return reusedLimit < limit ? [[mutant, reusedLimit, limit]] : []
-    })
-  }
-
-  /**
-   * Added to a test file: a second's wait before its tests in Stryker's dry run, which sets no
-   * hit count. Stryker counts it as overhead, not as a test's time. `shortened` compares two
-   * separate runs, whose own overhead differs by hundreds of milliseconds on a busy machine; a
-   * reused limit's margin is a share of the overhead, so with this it is over a second.
-   */
-  const SLOW_START = `import { beforeAll } from "vitest"
-beforeAll(async () => {
-  const stryker = globalThis.__stryker__
-  if (stryker && stryker.hitCount === undefined) await new Promise((resolve) => setTimeout(resolve, 1000))
+  const full = FEW ? undefined : unplugged(dir)
+  full?.catch(() => undefined)
+  return { after: await stryker(dir), full }
 })
-`
 
-  /**
-   * A project of `files`, each test file with `SLOW_START`, whose Stryker config also writes
-   * the limits it plans, run once.
-   */
-  const limited = (files: Readonly<Record<string, string>>): string => {
-    const all: Record<string, string> = { "limits.mjs": LIMITS_REPORTER }
-    for (const [path, text] of Object.entries(files))
-      all[path] = path.endsWith(".test.js") ? text + SLOW_START : text
-    const dir = project(all, true)
-    config(
-      dir,
-      { label: LABEL, store: ".store" },
-      {
-        plugins: ["@stryker-mutator/vitest-runner", PLUGIN, "./limits.mjs"],
-        reporters: ["json", "skore", "limits"],
-      },
+/** Each mutant whose time limit `run` planned shorter than `full`, a run without the plugin. */
+const shortened = (run: Ran, full: Ran): readonly unknown[] => {
+  expect(Object.keys(run.limits).toSorted()).toEqual(Object.keys(full.limits).toSorted())
+  return Object.entries(full.limits).flatMap(([mutant, limit]) => {
+    const reused = run.limits[mutant] ?? 0
+    return reused < limit ? [[mutant, reused, limit]] : []
+  })
+}
+
+/** The tests `run` planned for each mutant. */
+const covering = (run: Ran) =>
+  Object.entries(run.planned).map(([mutant, { coveredBy }]) => [mutant, coveredBy])
+
+const gitIn = (cwd: string, ...args: readonly string[]): void => {
+  const ran = spawnSync("git", args, { cwd, encoding: "utf8" })
+  if (ran.status !== 0) throw new Error(`git ${args.join(" ")}: ${ran.stderr}`)
+}
+
+const CONCURRENT = { concurrent: true, timeout: 180_000 }
+
+describe("skore's Stryker plugin", CONCURRENT, () => {
+  it("reuses every kill, timeout and test file's dry run on a second run with nothing changed", async () => {
+    const { first } = await finished()
+    expect(first.outcomes).toEqual(FIRST)
+    expect(first.dry).toEqual(EVERY)
+    expect(first.line).toBe(NONE)
+    expect(first.explained).toContain(
+      "  src/plus.js:2 a - b — no kill or timeout is recorded for it in this text of src/plus.js: a new mutant, or src/plus.js changed",
     )
-    tests(dir)
-    stryker(dir)
-    return dir
-  }
 
-  it(
-    "plans no mutant a shorter time limit from a reused dry run than a full dry run gives it",
-    { timeout: 180_000 },
-    () => {
-      const dir = limited(FILES)
-      expect(stryker(dir).dry).toEqual([])
-      expect(shortened(dir)).toEqual([])
-    },
-  )
+    const second = await unchanged()
+    expect(second.outcomes).toEqual(reusedIn(FIRST))
+    expect(second.dry).toEqual([])
+    expect(second.line).toBe(ALL)
+    // Every mutant planned with the covering tests, and as static, as a full dry run has it.
+    expect(second.planned).toEqual(first.planned)
+  })
 
-  it(
-    "plans no mutant a shorter time limit from a partial dry run under isolate: false",
-    { timeout: 180_000 },
-    () => {
-      const dir = limited({ ...FILES, "vitest.config.js": SHARED })
-      edit(dir, "test/sub.test.js", "sub(3, 1)", "sub(4, 2)")
-      tests(dir)
-      expect(stryker(dir).dry).toEqual(["sub"])
-      expect(shortened(dir)).toEqual([])
-    },
-  )
+  it("reruns after an edit what the edit reached, and says why", async () => {
+    const { after } = await edited()
+    const rerun: Record<string, string> = {
+      ...FIRST,
+      // A file no covering test loads changed, and a test file that kills nothing joined.
+      ...reusedIn(SUBTRACTED),
+      // The helper two tests load: its own mutants, and those of the file that loads it.
+      "src/helper.js:2 n * 2 - 0": "Survived",
+      // What `big` did when a mutant reached it is what killed the mutant.
+      "src/pick.js:2 true": "Survived",
+      "src/pickfar.js:4 true": "Survived",
+      // The test file that killed them no longer covers them; the one that does asserts nothing.
+      "src/plus.js:1 {}": "Survived",
+      "src/plus.js:2 a - b": "Survived",
+      "src/triple.js:1 {}": "Killed",
+      "src/triple.js:2 n / 3": "Killed",
+    }
+    delete rerun['src/pick.js:6 ""']
+    delete rerun['src/big.js:2 ""']
+    expect(after.outcomes).toEqual(rerun)
+    expect(after.dry).toEqual(
+      [...EVERY.filter((t) => t !== "calls" && t !== "sub"), "again", "joins", "triple"].toSorted(),
+    )
+    expect(after.line).toBe(
+      "skore: 2 kills reused, 23 mutants ran, dry run reused for 2 of 12 test files",
+    )
+    expect(after.explained.filter((l) => l.includes("plus.js"))).toEqual([
+      "  src/plus.js:1 {} — test/adds.test.js, which killed it, no longer covers it",
+      "  src/plus.js:2 a - b — test/adds.test.js, which killed it, no longer covers it",
+    ])
+    expect(after.planned["src/sub.js:2 a + b"]).toEqual({
+      coveredBy: ["test/again.test.js#again", "test/joins.test.js#joins", "test/sub.test.js#sub"],
+      static: false,
+    })
+  })
+})
 
-  it(
-    "reuses every test file's dry run under isolate: false on a second run with nothing changed",
-    { timeout: 180_000 },
-    () => {
-      const { dir, first } = mutated({ ...FILES, "vitest.config.js": SHARED })
-      expect(first.dry).toEqual(["math", "quad", "sub"])
-      expect(first.line).toMatch(/, dry run reused for 0 of 3 test files$/u)
-      const second = stryker(dir)
-      expect(second.dry).toEqual([])
-      expect(second.line).toMatch(/, dry run reused for 3 of 3 test files$/u)
-      expect(second.planned).toEqual(first.planned)
-    },
-  )
+describe.skipIf(FEW)("a dry run answered in part", CONCURRENT, () => {
+  it("plans each mutant as a full dry run does, and none a shorter time limit", async () => {
+    const { dir, first } = await finished()
+    const [second, full] = await Promise.all([unchanged(), unplugged(dir, SLOWLY)])
+    expect(first.planned).toEqual(full.planned)
+    expect(second.dry).toEqual([])
+    expect(shortened(second, full)).toEqual([])
+  })
 
-  it(
-    "reruns under isolate: false a test file that used a cache a changed one before it filled, and no other",
-    { timeout: 180_000 },
-    () => {
-      const { dir, first } = mutated({
-        "package.json": FILES["package.json"] ?? "",
-        "vitest.config.js": SHARED,
-        "test/ran.js": FILES["test/ran.js"] ?? "",
-        "src/sub.js": FILES["src/sub.js"] ?? "",
-        "src/rules.js": `let kept
+  it("renames kept coverage past a mutant added before it, and adds a new test file's", async () => {
+    const { after, full } = await edited()
+    expect(after.planned).toEqual((await full)?.planned)
+  })
+})
+
+/** A project of two modules, for the replays, which run its whole dry run many times. */
+const SMALL: Readonly<Record<string, string>> = Object.fromEntries(
+  Object.entries(FILES).filter(
+    ([name]) => !/^(?:src|test)\//u.test(name) || /\/(?:sub|plus|adds|calls|ran)\./u.test(name),
+  ),
+)
+const SUMS: Outcomes = {
+  ...SUBTRACTED,
+  "src/plus.js:1 {}": "Killed",
+  "src/plus.js:2 a - b": "Killed",
+}
+const THREE = ["adds", "calls", "sub"]
+const ALL_SUMS = "skore: 4 kills reused, 0 mutants ran, dry run reused for 3 of 3 test files"
+const NO_SUMS = "skore: 0 kills reused, 4 mutants ran, dry run reused for 0 of 3 test files"
+const small = once(() => mutated(SMALL, configOf(SKORE, { concurrency: 1 })))
+
+/** Two replays under `config`, so the second would find what the first kept. */
+const under = (config: string) => [{ files: { "stryker.config.json": config } }, {}]
+
+describe.skipIf(FEW)("the records of a Stryker run", CONCURRENT, () => {
+  it("are missed once any file of the mutation config changes, and found again once it is reverted", async () => {
+    const dir = copyOf((await small()).dir)
+    const config = configOf(
+      { ...SKORE, inputs: ["fixture.json"] },
+      { vitest: { configFile: "vitest.mutate.config.js" } },
+    )
+    const edits = [
+      ["stryker.config.json", '"concurrency":2', '"concurrency":1'],
+      ["vitest.mutate.config.js", "setupFiles", "/* edited */ setupFiles"],
+      ["shared.js", "export const", "// edited\nexport const"],
+      ["setup.js", "Runs", "Still runs"],
+      ["fixture.json", "{}", '{ "edited": true }'],
+    ] as const
+    const texts: Readonly<Record<string, string>> = { ...SMALL, "stryker.config.json": config }
+    // Each step edits one file of the config as it was: the file edited before is reverted.
+    const steps = edits.map(([file, from, to]) => {
+      const text = texts[file] ?? ""
+      expect(text).toContain(from)
+      return { files: { ...texts, [file]: text.replace(from, to) } }
+    })
+    const ran = await replay(dir, [{ files: texts }, {}, ...steps, { files: texts }])
+    const missed = { line: NO_SUMS, dry: THREE, outcomes: SUMS }
+    const found = { line: ALL_SUMS, dry: [], outcomes: reusedIn(SUMS) }
+    expect(ran).toEqual([missed, found, ...edits.map(() => missed), found])
+  })
+
+  it("are kept apart under each value of a skore.env variable, reading the same prints", async () => {
+    const dir = copyOf((await small()).dir)
+    const config = configOf({ ...SKORE, env: ["TEST_LEVEL"] })
+    writeFileSync(join(dir, "stryker.config.json"), config)
+    const [quick, standard] = [
+      { env: { TEST_LEVEL: "quick" } },
+      { env: { TEST_LEVEL: "standard" } },
+    ]
+    const ran = await replay(dir, [quick, standard, quick, standard])
+    expect(ran.map((m) => m.line)).toEqual([NO_SUMS, NO_SUMS, ALL_SUMS, ALL_SUMS])
+  })
+
+  it("answer for no part of a dry run under the other isolate setting", async () => {
+    const dir = copyOf((await small()).dir)
+    const config = configOf(SKORE, { vitest: { configFile: "vitest.isolate.config.js" } })
+    writeFileSync(join(dir, "stryker.config.json"), config)
+    // An environment variable is in no print, so every print holds under either setting.
+    const off = { env: { SHARE: "1" } }
+    const ran = await replay(dir, [{}, {}, off, off, {}])
+    expect(ran.map((m) => m.dry)).toEqual([THREE, [], THREE, [], THREE])
+  })
+
+  it("are neither read nor kept, and the whole dry run runs, where a file of the mutation config cannot be read", async () => {
+    const dir = copyOf((await small()).dir)
+    const config = configOf({ ...SKORE, inputs: ["missing.json"] })
+    writeFileSync(join(dir, "stryker.config.json"), config)
+    const kept = ["kills", "dry-runs"].map((name) => join(dir, ".store", name))
+    expect(kept.map((path) => existsSync(path))).toEqual([true, true])
+    for (const path of kept) rmSync(path, { recursive: true })
+    const [, second] = await replay(dir, [{}, {}])
+    expect(second).toEqual({
+      line: `${NO_SUMS} — no kill reused: cannot read missing.json, which the mutation config is made of`,
+      dry: THREE,
+      outcomes: SUMS,
+    })
+    expect(kept.map((path) => existsSync(path))).toEqual([false, false])
+  })
+
+  it("are left alone where the settings allow no reuse, and the run says why", async () => {
+    const dir = copyOf((await small()).dir)
+    const ran = await replay(dir, [
+      ...under(configOf(undefined)),
+      ...under(configOf(SKORE, { coverageAnalysis: "all" })),
+      ...under(configOf({ ...SKORE, label: "elsewhere" })),
+    ])
+    expect([1, 3, 5].map((at) => ran[at]?.line)).toEqual([
+      `${NO_SUMS} — no kill reused: the Stryker config names no skore.label`,
+      `${NO_SUMS} — no kill reused: coverageAnalysis is "all", not "perTest"`,
+      `${NO_SUMS} — no kill reused: no print under the skore.label "elsewhere" holds`,
+    ])
+  })
+
+  it("answer in a second clone once a first clone published them through skore.sync", async () => {
+    const { dir } = await small()
+    const first = copyOf(dir)
+    const origin = realpathSync(mkdtempSync(join(tmpdir(), "skore-origin-")))
+    gitIn(origin, "init", "-q", "--bare")
+    gitIn(first, "remote", "add", "origin", origin)
+    gitIn(first, "push", "-q", "origin", "HEAD:refs/heads/main")
+    const config = configOf({ ...SKORE, sync: "origin" })
+    writeFileSync(join(first, "stryker.config.json"), config)
+    // The reporter publishes the prints with the kills, so no skore run syncs here.
+    const [made] = await replay(first, [{}])
+    expect(made?.line).toBe(NO_SUMS)
+
+    const second = realpathSync(mkdtempSync(join(tmpdir(), "skore-clone-")))
+    gitIn(second, "clone", "-q", "-b", "main", origin, ".")
+    linkModules(second)
+    // The same config as the first clone's, byte for byte, as a committed one would be.
+    writeFileSync(join(second, "stryker.config.json"), config)
+    await tests(second, ["--sync", "origin"])
+    lendRun(dir, second)
+    expect(await replay(second, [{}])).toEqual([
+      { line: ALL_SUMS, dry: [], outcomes: reusedIn(SUMS) },
+    ])
+  })
+})
+
+describe.skipIf(FEW)("Stryker in a directory below skore's", CONCURRENT, () => {
+  it("reuses kills from the prints skore.root names, and without it finds none", async () => {
+    const inside = Object.fromEntries(
+      ["package.json", "vitest.config.js", "src/sub.js", "test/sub.test.js", "test/ran.js"].map(
+        (name) => [`packages/sub/${name}`, FILES[name] ?? ""],
+      ),
+    )
+    const rooted = configOf({ ...SKORE, root: "../.." }, { concurrency: 1 })
+    const { dir, first } = await mutated(
+      {
+        ...inside,
+        "package.json": SHARED_FILES["package.json"],
+        "vitest.config.js": `export default { test: { include: ["packages/*/test/**/*.test.js"] } }\n`,
+      },
+      rooted,
+      { inside: "packages/sub" },
+    )
+    expect(first.line).toBe(
+      "skore: 0 kills reused, 2 mutants ran, dry run reused for 0 of 1 test file",
+    )
+    const sub = join(dir, "packages", "sub")
+
+    // Without skore.root, Stryker names test files from its own directory, as no print does.
+    const unrooted = configOf({ ...SKORE, store: "../../.store" }, { concurrency: 1 })
+    const [, without] = await replay(sub, [{ files: { "stryker.config.json": unrooted } }, {}])
+    expect(without?.line).toBe(
+      'skore: 0 kills reused, 2 mutants ran, dry run reused for 0 of 1 test file — no kill reused: no print under the skore.label "unit" holds',
+    )
+
+    writeFileSync(join(sub, "stryker.config.json"), rooted)
+    const again = await stryker(sub)
+    expect(again.outcomes).toEqual(reusedIn(SUBTRACTED))
+    expect(again.line).toBe(
+      "skore: 2 kills reused, 0 mutants ran, dry run reused for 1 of 1 test file",
+    )
+  })
+})
+
+/** A module that computes its rules on the first call, and gives that answer to every later one. */
+const RULES = `let kept
 export function rules() {
   kept ??= compute()
   return kept
@@ -499,113 +525,148 @@ function compute() {
 export function name(n) {
   return n + 1
 }
-`,
-        // Reaches `rules.js` too, and runs before the file that changes.
-        "test/a.test.js": using("a", "name", "expect(name(1)).toBe(2)"),
-        "test/b.test.js": using("b", "rules", "expect(rules()).toBe(5)"),
-        "test/c.test.js": using("c", "rules", "expect(rules()).toBe(5)"),
-        "test/d.test.js": using("d", "sub", "expect(sub(3, 1)).toBe(2)"),
-      })
-      // `c` took the answer `b` left, and never reached the code that computes it.
-      expect(first.planned["src/rules.js:8 2 - 3"]?.coveredBy).toEqual(["test/b.test.js#b"])
+`
+const COMPUTED = "8 2 - 3"
 
-      edit(
-        dir,
-        "test/b.test.js",
-        "expect(rules()).toBe(5)",
-        "expect(typeof rules).toBe('function')",
-      )
-      tests(dir)
-      const after = stryker(dir)
-      expect(after.dry).toEqual(["b", "c"])
-      expect(after.line).toMatch(/, dry run reused for 2 of 4 test files$/u)
-      expect(after.planned["src/rules.js:8 2 - 3"]?.coveredBy).toEqual(["test/c.test.js#c"])
-      expect(after.outcomes["src/rules.js:8 2 - 3"]).toBe("Killed")
-      expect(after.planned).toEqual(unplugged(dir))
-    },
+/** What fills the cache of a module outside a test: a hook, or the test file as it loads. */
+const FILLS = { early: "beforeAll(() => { rules() })", loads: "rules()" }
+
+const isRules = "expect(rules()).toBe(5)"
+const isFunction = "expect(typeof rules).toBe('function')"
+
+/**
+ * Test files that share one process under `isolate: false`, in the order of their names. For
+ * each module of rules, a `b` file fills its cache and a `c` file takes the answer: in a test
+ * for `rules.js`, outside one for the others. skore's run gives each its own worker, so no
+ * print names another's test file; Stryker runs them all in one.
+ */
+const IN_TURN: Readonly<Record<string, string>> = {
+  ...SHARED_FILES,
+  "vitest.config.js": `class ByName {
+  async shard(files) { return files }
+  async sort(files) { return [...files].sort((x, y) => x.moduleId.localeCompare(y.moduleId)) }
+}
+export default {
+  test: { include: ["test/**/*.test.js"], isolate: false, maxWorkers: 8, sequence: { sequencer: ByName } },
+}
+`,
+  // A mutant of its own in `rules`, so that a file which only takes the answer covers one too.
+  "src/rules.js": RULES.replace("return kept", "return kept + 0"),
+  "src/early.js": RULES,
+  "src/loads.js": RULES,
+  // Reaches `rules.js` too, and runs before the file that changes.
+  "test/a.test.js": using("a", "rules", "name", "expect(name(1)).toBe(2)"),
+  "test/b.test.js": using("b", "rules", "rules", isRules) + SLOW_START,
+  "test/bearly.test.js": `${using("bearly", "early", "rules", isFunction)}${FILLS.early}\n`,
+  "test/bloads.test.js": `${using("bloads", "loads", "rules", isFunction)}${FILLS.loads}\n`,
+  "test/c.test.js": using("c", "rules", "rules", isRules),
+  "test/cearly.test.js": using("cearly", "early", "rules", isRules),
+  "test/cloads.test.js": using("cloads", "loads", "rules", isRules),
+  "test/d.test.js": using("d", "sub", "sub", "expect(sub(3, 1)).toBe(2)") + SLOW_START,
+}
+
+describe.skipIf(FEW)("under isolate: false", CONCURRENT, () => {
+  // A static mutant costs a worker of its own: the mutators the cases do not read are off.
+  const inTurn = once(() =>
+    mutated(
+      IN_TURN,
+      configOf(SKORE, {
+        concurrency: 1,
+        mutator: {
+          excludedMutations: ["BlockStatement", "AssignmentOperator", "LogicalOperator"],
+        },
+      }),
+      { ...SLOWLY, planOnly: true },
+    ),
   )
 
-  /** `b` fills the cache of `rules.js` with `fill`, outside its test, and `c` takes the answer. */
-  const filledOutside = (fill: string): Readonly<Record<string, string>> => ({
-    "package.json": FILES["package.json"] ?? "",
-    "vitest.config.js": SHARED,
-    "test/ran.js": FILES["test/ran.js"] ?? "",
-    "src/sub.js": FILES["src/sub.js"] ?? "",
-    "src/rules.js": `let kept
-export function rules() {
-  kept ??= compute()
-  return kept
-}
-
-function compute() {
-  return 2 + 3
-}
-`,
-    "test/b.test.js": `import { beforeAll } from "vitest"\n${using("b", "rules", "expect(typeof rules).toBe('function')")}${fill}\n`,
-    "test/c.test.js": using("c", "rules", "expect(rules()).toBe(5)"),
-    "test/d.test.js": using("d", "sub", "expect(sub(3, 1)).toBe(2)"),
+  /** That project once no `b` file fills a cache, its tests run through skore. */
+  const unfilled = once(async () => {
+    const dir = copyOf((await inTurn()).dir)
+    edit(dir, "test/b.test.js", isRules, isFunction)
+    edit(dir, "test/bearly.test.js", FILLS.early, "beforeAll(() => {})")
+    edit(dir, "test/bloads.test.js", `\n${FILLS.loads}\n`, "\nbeforeAll(() => {})\n")
+    await tests(dir)
+    return dir
   })
-  const COMPUTED = "src/rules.js:8 2 - 3"
 
-  it.each([
-    ["in beforeAll", "beforeAll(() => { rules() })"],
-    ["as it loads", "rules()"],
-  ])(
-    "reruns with ignoreStatic a test file that used a cache a changed one before it filled %s",
-    { timeout: 180_000 },
-    (_, fill) => {
-      const { dir, first } = mutated(filledOutside(fill), {}, { ignoreStatic: true })
-      expect(first.outcomes[COMPUTED]).toBe("Ignored")
-      expect(stryker(dir).dry).toEqual([])
+  it("reuses every test file's dry run on a second run with nothing changed", async () => {
+    const { dir, first } = await inTurn()
+    expect(first.dry).toEqual(["a", "b", "bearly", "bloads", "c", "cearly", "cloads", "d"])
+    expect(first.line).toMatch(/, dry run reused for 0 of 8 test files$/u)
+    // Without `skore.explain`, the closing line is all the reporter prints.
+    expect(first.explained).toEqual([])
+    // `c` took the answer `b` left, and never reached the code that computes it.
+    expect(first.planned[`src/rules.js:${COMPUTED}`]?.coveredBy).toEqual(["test/b.test.js#b"])
+    for (const file of ["early", "loads"])
+      expect(first.planned[`src/${file}.js:${COMPUTED}`]).toEqual({ coveredBy: [], static: true })
 
-      edit(dir, "test/b.test.js", fill, "beforeAll(() => {})")
-      tests(dir)
-      const after = stryker(dir)
-      expect(after.dry).toEqual(["b", "c"])
-      expect(after.line).toMatch(/, dry run reused for 1 of 3 test files$/u)
-      expect(after.outcomes[COMPUTED]).toBe("Killed")
-      unplugged(dir)
-      expect(outcomesIn(dir)[COMPUTED]).toBe("Killed")
-    },
-  )
+    const [second, [ignoring]] = await Promise.all([
+      stryker(copyOf(dir), { planOnly: true }),
+      replay(copyOf(dir), [{ options: { ignoreStatic: true } }]),
+    ])
+    expect(second.dry).toEqual([])
+    expect(second.line).toMatch(/, dry run reused for 8 of 8 test files$/u)
+    expect(second.planned).toEqual(first.planned)
+    expect(ignoring?.dry).toEqual([])
+  })
 
-  it(
-    "reuses that test file without ignoreStatic, and reruns it once ignoreStatic is on",
-    { timeout: 180_000 },
-    () => {
-      const fill = "beforeAll(() => { rules() })"
-      const { dir } = mutated(filledOutside(fill))
-      edit(dir, "test/b.test.js", fill, "beforeAll(() => {})")
-      tests(dir)
-      const off = stryker(dir)
-      expect(off.dry).toEqual(["b"])
-      expect(off.outcomes[COMPUTED]).toBe("Killed")
+  it("reruns a test file that used a cache a changed one before it filled in a test, and no other", async () => {
+    const dir = copyOf(await unfilled())
+    const [after, full] = await Promise.all([
+      stryker(dir, SLOWLY),
+      unplugged(await unfilled(), SLOWLY),
+    ])
+    expect(after.dry).toEqual(["b", "bearly", "bloads", "c"])
+    expect(after.line).toMatch(/, dry run reused for 4 of 8 test files$/u)
+    expect(after.planned[`src/rules.js:${COMPUTED}`]?.coveredBy).toEqual(["test/c.test.js#c"])
+    for (const file of ["rules", "early", "loads"])
+      expect(after.outcomes[`src/${file}.js:${COMPUTED}`]).toBe("Killed")
+    for (const [mutant, plan] of Object.entries(full.planned))
+      if (/^src\/(?:rules|sub)\.js/u.test(mutant)) expect(after.planned[mutant]).toEqual(plan)
+    expect(shortened(after, full)).toEqual([])
 
-      // The part kept without it names `b` as it was, so it does not stand. Set on the command
-      // line, since an edit to the Stryker config file would discard every part.
-      const on = stryker(dir, {}, ["--ignoreStatic"])
-      expect(on.dry).toEqual(["c"])
-      expect(on.planned[COMPUTED]?.coveredBy).toEqual(["test/c.test.js#c"])
-    },
-  )
+    // Kept without ignoreStatic, the parts of `cearly` and `cloads` name the `b` files as they
+    // were, so they do not stand with it. It is set on the command line, since an edit to the
+    // Stryker config file would discard every part.
+    const on = await stryker(dir, { args: ["--ignoreStatic"], planOnly: true })
+    expect(on.dry).toEqual(["cearly", "cloads"])
+    expect(on.planned[`src/early.js:${COMPUTED}`]?.coveredBy).toEqual([
+      "test/cearly.test.js#cearly",
+    ])
+    expect(on.planned[`src/loads.js:${COMPUTED}`]?.coveredBy).toEqual([
+      "test/cloads.test.js#cloads",
+    ])
+  })
 
-  it(
-    "runs the whole dry run under isolate: false where a test file fails without a reused one before it",
-    { timeout: 180_000 },
-    () => {
-      // Vitest's own order, which runs a longer test file first, and one that failed last before
-      // any other, from a cache of this project's own: the default one is under the linked
-      // `node_modules/.vite`, which every fixture shares. No test kills a mutant, so no mutant's run leaves a test file failed.
-      const { dir } = mutated({
-        "package.json": FILES["package.json"] ?? "",
+  it("reruns with ignoreStatic a test file that used a cache a changed one filled outside a test", async () => {
+    const dir = await unfilled()
+    const ignoring = { args: ["--ignoreStatic"] }
+    const [after, full] = await Promise.all([
+      stryker(copyOf(dir), ignoring),
+      unplugged(dir, ignoring),
+    ])
+    expect(after.dry).toEqual(["b", "bearly", "bloads", "c", "cearly", "cloads"])
+    expect(after.line).toMatch(/, dry run reused for 2 of 8 test files$/u)
+    // A reused part keeps the static coverage of its run, which only makes more of them static.
+    expect(covering(after)).toEqual(covering(full))
+    for (const file of ["rules", "early", "loads"])
+      expect(after.outcomes[`src/${file}.js:${COMPUTED}`]).toBe("Killed")
+  })
+
+  it("runs the whole dry run where a test file fails without a reused one before it", async () => {
+    // Vitest's own order, which runs a longer test file first, and one that failed last before
+    // any other, from a cache of this project's own. No test kills a mutant, so no mutant's
+    // run leaves a test file failed.
+    const { dir } = await mutated(
+      {
+        ...SHARED_FILES,
         "vitest.config.js": `import { realpathSync } from "node:fs"
 export default {
   cacheDir: \`\${realpathSync("node_modules")}/.own\`,
   test: { include: ["test/**/*.test.js"], isolate: false, maxWorkers: 1 },
 }
 `,
-        "test/ran.js": FILES["test/ran.js"] ?? "",
-        "src/sub.js": FILES["src/sub.js"] ?? "",
         "test/sets.test.js": `import { test } from "vitest"
 import { sub } from "../src/sub.js"
 import { ran } from "./ran.js"
@@ -626,453 +687,16 @@ test("needs", () => {
   expect(globalThis.ready).toBe(true)
 })
 `,
-      })
-      expect(stryker(dir).line).toMatch(/, dry run reused for 2 of 2 test files$/u)
-
-      edit(dir, "test/needs.test.js", "toBe(true)", "toEqual(true)")
-      const after = stryker(dir)
-      // `needs` alone, then both.
-      expect(after.dry).toEqual(["needs", "needs", "sets"])
-      expect(after.line).toMatch(/, dry run reused for 0 of 2 test files$/u)
-    },
-  )
-
-  it(
-    "reuses no part of a dry run kept under the other isolate setting",
-    { timeout: 240_000 },
-    () => {
-      // An environment variable is in no print, so every print holds under either setting.
-      const { dir } = mutated({
-        ...FILES,
-        "vitest.config.js": `export default { test: { include: ["test/**/*.test.js"], isolate: !process.env.SHARE } }\n`,
-      })
-      const off = { SHARE: "1" }
-      expect(stryker(dir).dry).toEqual([])
-      expect(stryker(dir, off).dry).toEqual(["math", "quad", "sub"])
-      expect(stryker(dir, off).dry).toEqual([])
-      expect(stryker(dir).dry).toEqual(["math", "quad", "sub"])
-    },
-  )
-
-  it(
-    "reruns every mutant a test reaches once a helper it loads changes",
-    { timeout: 180_000 },
-    () => {
-      const { dir } = mutated()
-      // Both math tests load `helper.js` through `math.js`, which is itself unchanged.
-      edit(dir, "src/helper.js", "n * 2", "n + n")
-      tests(dir)
-      const after = stryker(dir)
-      expect(after.outcomes).toEqual({
-        ...FIRST,
-        "src/helper.js:2 n - n": "Killed",
-        "src/helper.js:2 n / 2": undefined,
-        "src/sub.js:1 {}": "reused",
-        "src/sub.js:2 a + b": "reused",
-      })
-      expect(after.line).toBe(
-        "skore: 2 kills reused, 6 mutants ran, dry run reused for 1 of 3 test files",
-      )
-    },
-  )
-
-  it(
-    "reuses past a file no covering test loads, reruns a whole mutated file on any edit, and runs a new mutant",
-    { timeout: 240_000 },
-    () => {
-      const { dir } = mutated()
-
-      edit(dir, "notes.txt", "Nothing", "Still nothing")
-      tests(dir)
-      const elsewhere = stryker(dir)
-      expect(elsewhere.outcomes).toEqual(REUSED_ALL)
-      expect(elsewhere.line).toBe(
-        "skore: 6 kills reused, 2 mutants ran, dry run reused for 3 of 3 test files",
-      )
-
-      // A comment: no function changes, yet every mutant of `math.js`, and every mutant a
-      // test that loads it reaches, runs again.
-      edit(dir, "src/math.js", "  return n - 1\n}\n", "  return n - 1\n}\n// a comment\n")
-      tests(dir)
-      const commented = stryker(dir)
-      expect(commented.outcomes).toEqual({
-        ...FIRST,
-        "src/sub.js:1 {}": "reused",
-        "src/sub.js:2 a + b": "reused",
-      })
-      expect(commented.line).toBe(
-        "skore: 2 kills reused, 6 mutants ran, dry run reused for 1 of 3 test files",
-      )
-
-      // A new file and its test: its mutants are new, and run; every other kill is reused.
-      writeFileSync(
-        join(dir, "src/triple.js"),
-        "export const triple = (n) => {\n  return n * 3\n}\n",
-      )
-      writeFileSync(
-        join(dir, "test/triple.test.js"),
-        `import { expect, test } from "vitest"\nimport { triple } from "../src/triple.js"\ntest("triple", () => expect(triple(2)).toBe(6))\n`,
-      )
-      tests(dir)
-      const added = stryker(dir)
-      expect(added.outcomes).toEqual({
-        ...REUSED_ALL,
-        "src/triple.js:1 {}": "Killed",
-        "src/triple.js:2 n / 3": "Killed",
-      })
-      expect(added.line).toBe(
-        "skore: 6 kills reused, 4 mutants ran, dry run reused for 3 of 4 test files",
-      )
-    },
-  )
-
-  const PICK = `export function pick(n) {
-  return n > 100 ? big(n) : n
-}
-`
-  const BIG = `export function big(n) {
-  throw new Error("too big")
-}
-`
-  const PICKED = {
-    "package.json": FILES["package.json"] ?? "",
-    "vitest.config.js": FILES["vitest.config.js"] ?? "",
-    "test/pick.test.js": `import { expect, test } from "vitest"
-import { pick } from "../src/pick.js"
-test("pick", () => expect(pick(5)).toBe(5))
-`,
-  }
-
-  /** What became of `n > 100 → true` in `pick.js` before and after `big` stops throwing. */
-  const pickedTrue = (files: Readonly<Record<string, string>>, bigIn: string) => {
-    const { dir, first } = mutated({ ...PICKED, ...files })
-    edit(dir, bigIn, 'throw new Error("too big")', "return n")
-    // `pick.test.js` never called `big`, so its print still holds and skore skips it.
-    tests(dir)
-    const after = stryker(dir)
-    return {
-      before: pickTrue(first.outcomes),
-      after: pickTrue(after.outcomes),
-    }
-  }
-
-  it(
-    "reruns a kill made in a function the unmutated run never called, once that function changes",
-    { timeout: 180_000 },
-    () => {
-      expect(pickedTrue({ "src/pick.js": `${PICK}\n${BIG}` }, "src/pick.js")).toEqual({
-        before: "Killed",
-        after: "Survived",
-      })
-      expect(
-        pickedTrue(
-          { "src/pick.js": `import { big } from "./big.js"\n\n${PICK}`, "src/big.js": BIG },
-          "src/big.js",
-        ),
-      ).toEqual({ before: "Killed", after: "Survived" })
-    },
-  )
-
-  it(
-    "reruns a kill once the test file that made it stops covering the mutant, and says why",
-    { timeout: 180_000 },
-    () => {
-      const { dir, first } = mutated(
-        {
-          "package.json": FILES["package.json"] ?? "",
-          "vitest.config.js": FILES["vitest.config.js"] ?? "",
-          "src/add.js": "export function add(a, b) {\n  return a + b\n}\n",
-          "test/adds.test.js": `import { expect, test } from "vitest"
-import { add } from "../src/add.js"
-test("adds", () => expect(add(1, 2)).toBe(3))
-`,
-          // Covers `add`, and asserts nothing.
-          "test/calls.test.js": `import { test } from "vitest"
-import { add } from "../src/add.js"
-test("calls", () => {
-  add(1, 2)
-})
-`,
-        },
-        { explain: true },
-      )
-      expect(first.outcomes).toEqual({
-        "src/add.js:1 {}": "Killed",
-        "src/add.js:2 a - b": "Killed",
-      })
-      expect(first.explained).toEqual([
-        "Why each mutant ran:",
-        "  src/add.js:1 {} — no kill or timeout is recorded for it in this text of src/add.js: a new mutant, or src/add.js changed",
-        "  src/add.js:2 a - b — no kill or timeout is recorded for it in this text of src/add.js: a new mutant, or src/add.js changed",
-      ])
-      edit(dir, "test/adds.test.js", "expect(add(1, 2))", "expect(1 + 2)")
-      tests(dir)
-      const after = stryker(dir)
-      expect(after.outcomes).toEqual({
-        "src/add.js:1 {}": "Survived",
-        "src/add.js:2 a - b": "Survived",
-      })
-      expect(after.explained).toEqual([
-        "Why each mutant ran:",
-        "  src/add.js:1 {} — test/adds.test.js, which killed it, no longer covers it",
-        "  src/add.js:2 a - b — test/adds.test.js, which killed it, no longer covers it",
-      ])
-    },
-  )
-
-  it(
-    "reuses a kill while a covering test file that did not kill it joins",
-    { timeout: 180_000 },
-    () => {
-      const { dir } = mutated()
-      // Covers `add`, and asserts nothing.
-      writeFileSync(
-        join(dir, "test/calls.test.js"),
-        `import { test } from "vitest"\nimport { add } from "../src/math.js"\ntest("calls", () => {\n  add(1, 2)\n})\n`,
-      )
-      tests(dir)
-      const after = stryker(dir)
-      expect(after.outcomes).toEqual(REUSED_ALL)
-      expect(after.line).toBe(
-        "skore: 6 kills reused, 2 mutants ran, dry run reused for 3 of 4 test files",
-      )
-      // Without `skore.explain`, the closing line is all the reporter prints.
-      expect(after.explained).toEqual([])
-    },
-  )
-
-  it(
-    "reuses a timeout while its covering test files and their inputs are as they were",
-    { timeout: 240_000 },
-    () => {
-      const { dir, first } = mutated({
-        "package.json": FILES["package.json"] ?? "",
-        "vitest.config.js": FILES["vitest.config.js"] ?? "",
-        "src/count.js": `export function count(n) {
-  let i = 0
-  while (i < n) {
-    i++
-  }
-  return i
-}
-`,
-        "test/count.test.js": `import { expect, test } from "vitest"
-import { count } from "../src/count.js"
-test("count", () => expect(count(3)).toBe(3))
-`,
-      })
-      const COUNTED: Outcomes = {
-        "src/count.js:1 {}": "Killed",
-        "src/count.js:3 false": "Killed",
-        "src/count.js:3 i <= n": "Killed",
-        "src/count.js:3 i >= n": "Killed",
-        "src/count.js:3 {}": "Timeout",
-        "src/count.js:4 i--": "Timeout",
-      }
-      expect(first.outcomes).toEqual(COUNTED)
-
-      const second = stryker(dir)
-      expect(second.outcomes).toEqual({
-        "src/count.js:1 {}": "reused",
-        "src/count.js:3 false": "reused",
-        "src/count.js:3 i <= n": "reused",
-        "src/count.js:3 i >= n": "reused",
-        "src/count.js:3 {}": "reused Timeout",
-        "src/count.js:4 i--": "reused Timeout",
-      })
-      expect(second.line).toBe(
-        "skore: 4 kills and 2 timeouts reused, 0 mutants ran, dry run reused for 1 of 1 test file",
-      )
-
-      // The covering test file's own text is an input of its print.
-      edit(dir, "test/count.test.js", "count(3)).toBe(3)", "count(4)).toBe(4)")
-      tests(dir)
-      const changed = stryker(dir)
-      expect(changed.outcomes).toEqual(COUNTED)
-      expect(changed.line).toBe(
-        "skore: 0 kills reused, 6 mutants ran, dry run reused for 0 of 1 test file",
-      )
-    },
-  )
-
-  it(
-    "reuses kills from prints a skore run started above Stryker's directory made, named by skore.root",
-    { timeout: 240_000 },
-    () => {
-      const dir = project(
-        {
-          "package.json": FILES["package.json"] ?? "",
-          "vitest.config.js": `export default { test: { include: ["packages/*/test/**/*.test.js"] } }\n`,
-          "packages/sub/package.json": FILES["package.json"] ?? "",
-          "packages/sub/vitest.config.js": FILES["vitest.config.js"] ?? "",
-          "packages/sub/src/sub.js": FILES["src/sub.js"] ?? "",
-          "packages/sub/test/sub.test.js": FILES["test/sub.test.js"] ?? "",
-          "packages/sub/test/ran.js": FILES["test/ran.js"] ?? "",
-        },
-        true,
-      )
-      const sub = join(dir, "packages", "sub")
-      tests(dir)
-
-      // Without skore.root, Stryker names test files from its own directory, as no print does.
-      config(sub, { label: LABEL, store: "../../.store" })
-      stryker(sub)
-      expect(stryker(sub).line).toBe(
-        'skore: 0 kills reused, 2 mutants ran, dry run reused for 0 of 1 test file — no kill reused: no print under the skore.label "unit" holds',
-      )
-
-      config(sub, { label: LABEL, store: ".store", root: "../.." })
-      expect(stryker(sub).line).toBe(
-        "skore: 0 kills reused, 2 mutants ran, dry run reused for 0 of 1 test file",
-      )
-      const again = stryker(sub)
-      expect(again.outcomes).toEqual({
-        "src/sub.js:1 {}": "reused",
-        "src/sub.js:2 a + b": "reused",
-      })
-      expect(again.line).toBe(
-        "skore: 2 kills reused, 0 mutants ran, dry run reused for 1 of 1 test file",
-      )
-    },
-  )
-
-  it(
-    "reuses in a second clone the kills a first clone published through skore.sync",
-    { timeout: 240_000 },
-    () => {
-      const first = project(FILES, true)
-      const origin = realpathSync(mkdtempSync(join(tmpdir(), "skore-origin-")))
-      gitIn(origin, "init", "-q", "--bare")
-      gitIn(first, "remote", "add", "origin", origin)
-      gitIn(first, "push", "-q", "origin", "HEAD:refs/heads/main")
-      config(first, { label: LABEL, store: ".store", sync: "origin" })
-      tests(first, ["--sync", "origin"])
-      const made = stryker(first)
-      expect(made.outcomes).toEqual(FIRST)
-
-      const second = realpathSync(mkdtempSync(join(tmpdir(), "skore-clone-")))
-      gitIn(second, "clone", "-q", "-b", "main", origin, ".")
-      linkModules(second)
-      // The same config as the first clone's, byte for byte, as a committed one would be.
-      config(second, { label: LABEL, store: ".store", sync: "origin" })
-      tests(second, ["--sync", "origin"])
-      const reused = stryker(second)
-      expect(reused.outcomes).toEqual(REUSED_ALL)
-      expect(reused.dry).toEqual([])
-      expect(reused.line).toBe(
-        "skore: 6 kills reused, 2 mutants ran, dry run reused for 3 of 3 test files",
-      )
-    },
-  )
-
-  /** The fixture with a mutation config of its own, which imports a file and names a setup file. */
-  const MUTATION: Record<string, string> = {
-    ...FILES,
-    "shared.js": `export const include = ["test/**/*.test.js"]\n`,
-    "setup.js": "// Runs before each test file.\n",
-    "vitest.mutate.config.js": `import { include } from "./shared.js"
-export default { test: { include, setupFiles: ["./setup.js"] } }
-`,
-    "fixture.json": "{}\n",
-  }
-
-  const CONFIG_EDITS: readonly (readonly [string, string, string])[] = [
-    ["stryker.config.json", '"concurrency":2', '"concurrency":1'],
-    ["vitest.mutate.config.js", "setupFiles", "/* edited */ setupFiles"],
-    ["shared.js", "export const", "// edited\nexport const"],
-    ["setup.js", "Runs", "Still runs"],
-    ["fixture.json", "{}", '{ "edited": true }'],
-  ]
-
-  it(
-    "reruns every mutant once any file of the mutation config changes, and reuses again once it is reverted",
-    { timeout: 600_000 },
-    () => {
-      const dir = project(MUTATION, true)
-      config(
-        dir,
-        { label: LABEL, store: ".store", inputs: ["fixture.json"] },
-        { vitest: { configFile: "vitest.mutate.config.js" } },
-      )
-      tests(dir)
-      stryker(dir)
-      const ALL = "skore: 6 kills reused, 2 mutants ran, dry run reused for 3 of 3 test files"
-      const NONE = "skore: 0 kills reused, 8 mutants ran, dry run reused for 0 of 3 test files"
-      expect(stryker(dir).line).toBe(ALL)
-      // For each file: the closing line once it is edited, and once the edit is reverted.
-      const lines = CONFIG_EDITS.map(([file, from, to]) => {
-        edit(dir, file, from, to)
-        const edited = stryker(dir)
-        edit(dir, file, to, from)
-        const reverted = stryker(dir)
-        return [file, edited.line, edited.dry.length, reverted.outcomes, reverted.line]
-      })
-      expect(lines).toEqual(CONFIG_EDITS.map(([file]) => [file, NONE, 3, REUSED_ALL, ALL]))
-    },
-  )
-
-  it(
-    "keeps kills made under each value of a skore.env variable apart, reading the same prints",
-    { timeout: 240_000 },
-    () => {
-      const dir = project(FILES, true)
-      config(dir, { label: LABEL, store: ".store", env: ["TEST_LEVEL"] })
-      tests(dir)
-      const quick = { TEST_LEVEL: "quick" }
-      const standard = { TEST_LEVEL: "standard" }
-      expect([stryker(dir, quick), stryker(dir, standard)].map((m) => m.line)).toEqual([
-        "skore: 0 kills reused, 8 mutants ran, dry run reused for 0 of 3 test files",
-        "skore: 0 kills reused, 8 mutants ran, dry run reused for 0 of 3 test files",
-      ])
-      const again = [stryker(dir, quick), stryker(dir, standard)]
-      expect(again.map((m) => m.outcomes)).toEqual([REUSED_ALL, REUSED_ALL])
-      expect(again.map((m) => m.line)).toEqual([
-        "skore: 6 kills reused, 2 mutants ran, dry run reused for 3 of 3 test files",
-        "skore: 6 kills reused, 2 mutants ran, dry run reused for 3 of 3 test files",
-      ])
-    },
-  )
-
-  it(
-    "reuses and keeps nothing, and runs the whole dry run, where a file of the mutation config cannot be read",
-    { timeout: 240_000 },
-    () => {
-      const dir = project(FILES, true)
-      config(dir, { label: LABEL, store: ".store", inputs: ["missing.json"] })
-      tests(dir)
-      stryker(dir)
-      const second = stryker(dir)
-      expect(second.dry).toEqual(["math", "quad", "sub"])
-      expect(second.outcomes).toEqual(FIRST)
-      expect(second.line).toBe(
-        "skore: 0 kills reused, 8 mutants ran, dry run reused for 0 of 3 test files — no kill reused: cannot read missing.json, which the mutation config is made of",
-      )
-      expect(existsSync(join(dir, ".store", "kills"))).toBe(false)
-      expect(existsSync(join(dir, ".store", "dry-runs"))).toBe(false)
-    },
-  )
-
-  it("says why a run reuses nothing", { timeout: 240_000 }, () => {
-    const dir = project(FILES, true)
-    tests(dir)
-    const twice = (): string => {
-      stryker(dir)
-      return stryker(dir).line
-    }
-
-    config(dir, undefined)
-    expect(twice()).toBe(
-      "skore: 0 kills reused, 8 mutants ran, dry run reused for 0 of 3 test files — no kill reused: the Stryker config names no skore.label",
+      },
+      configOf(SKORE, { concurrency: 1 }),
     )
+    const [again] = await replay(copyOf(dir), [{}])
+    expect(again?.line).toMatch(/, dry run reused for 2 of 2 test files$/u)
 
-    config(dir, { label: LABEL, store: ".store" }, { coverageAnalysis: "all" })
-    expect(twice()).toBe(
-      'skore: 0 kills reused, 8 mutants ran, dry run reused for 0 of 3 test files — no kill reused: coverageAnalysis is "all", not "perTest"',
-    )
-
-    config(dir, { label: "elsewhere", store: ".store" })
-    expect(twice()).toBe(
-      'skore: 0 kills reused, 8 mutants ran, dry run reused for 0 of 3 test files — no kill reused: no print under the skore.label "elsewhere" holds',
-    )
+    edit(dir, "test/needs.test.js", "toBe(true)", "toEqual(true)")
+    const after = await stryker(dir)
+    // `needs` alone, then both.
+    expect(after.dry).toEqual(["needs", "needs", "sets"])
+    expect(after.line).toMatch(/, dry run reused for 0 of 2 test files$/u)
   })
 })

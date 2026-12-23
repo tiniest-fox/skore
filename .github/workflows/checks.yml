@@ -51,6 +51,7 @@ jobs:
         run: ls -A "${TMPDIR:-/tmp}" | sort > "$RUNNER_TEMP/tmp-before"
 
       # Each pair ends with the flows again, against the package as npm installs it.
+      # The first runs two of the Stryker flows there, and the `:full` one runs them all.
       - if: github.event_name == 'pull_request'
         run: pnpm verify
       - if: github.event_name == 'pull_request'

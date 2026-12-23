@@ -14,7 +14,7 @@
     "knip": "knip --no-config-hints",
     "test": "vitest run",
     "test:packed": "pnpm build && node packages/cli/bin/skore.js --seal git --seal pnpm --sync origin 'node packages/cli/test-packed.ts'",
-    "test:packed:full": "pnpm build && node packages/cli/test-packed.ts",
+    "test:packed:full": "pnpm build && node packages/cli/test-packed.ts --full",
     "verify": "node packages/cli/bin/skore.js --seal git --seal pnpm --sync origin --parallel 'pnpm verify:full'",
     "verify:full": "pnpm fmt:check && pnpm check && pnpm lint && pnpm knip && pnpm test"
   },

@@ -440,8 +440,9 @@ type stripping, so there is no build step for development.
 
 `pnpm build` bundles the published package into `packages/cli/dist/`, and `pnpm
 test:packed` packs it, installs it into a project of its own, and runs the flow tests
-against that install. It builds every time, and runs the rest through skore as `pnpm verify`
-does; `pnpm test:packed:full` does it all without skore. On GitHub, a pull request runs
+against that install, with two of the Stryker flows. It builds every time, and runs the rest
+through skore as `pnpm verify` does; `pnpm test:packed:full` does it all without skore, with
+every Stryker flow. On GitHub, a pull request runs
 `pnpm verify` and `pnpm test:packed` with a token that can only fetch records. A push to
 `main` and the release run the `:full` scripts.
 

@@ -36,6 +36,15 @@ export const linkModules = (dir: string): void => {
     symlinkSync(join(from, entry), join(to, entry))
 }
 
+export const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null
+
+/** `value` where `is` finds it the shape a file of ours writes, or a throw. */
+export const known = <T>(value: unknown, is: (value: unknown) => value is T): T => {
+  if (!is(value)) throw new Error(`${JSON.stringify(value)} is not what ${is.name} looks for`)
+  return value
+}
+
 const git = (dir: string, ...args: readonly string[]): void => {
   const ran = spawnSync("git", args, { cwd: dir, encoding: "utf8" })
   if (ran.status !== 0) throw new Error(`git ${args.join(" ")}: ${ran.stderr}`)

@@ -34,6 +34,8 @@ export default defineConfig({
           env,
           testTimeout: 60_000,
           hookTimeout: 120_000,
+          // Cases that run side by side mostly wait: `support/stryker.ts` bounds what runs.
+          maxConcurrency: 20,
         },
       },
     ],

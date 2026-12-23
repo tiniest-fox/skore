@@ -186,11 +186,20 @@ const textOrEmpty = async (path: string): Promise<string> => {
   }
 }
 
+let nodeSha: string | undefined
+
+/**
+ * A file's sha. Every print names the Node binary that made it, over 100 MB, and a caller that
+ * reads prints one at a time asks for it each time: this process's own is hashed once.
+ */
+const contentOf = (path: string): string =>
+  path === process.execPath ? (nodeSha ??= sha(readFileSync(path))) : sha(readFileSync(path))
+
 /** One fact about a path, computed as the hook computed it when the test ran. */
 const factValue = factValueWith({
   statSync: (path) => statSync(path),
   readdirSync: (path) => readdirSync(path),
-  content: (path) => sha(readFileSync(path)),
+  content: contentOf,
   sha,
 })
 

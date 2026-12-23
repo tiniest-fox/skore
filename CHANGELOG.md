@@ -9,6 +9,9 @@ each part works today.
   how many test files depend on each. It counts every test file whose print still holds,
   including the ones the run skipped. Files that every one of them depends on are counted in
   one line rather than listed.
+- **A mutation run starts faster.** Every print names Node's own binary, over 100 MB, and each
+  Stryker process hashed it again for each test file it looked up. Each process now hashes it
+  once.
 - **A print made on one machine holds on another under Vitest 5.** Vitest keeps a random token
   for each machine, in `vitest/.vitest-secret-token` under the user's data directory, and
   every print depended on it, so `--sync` shared no print between machines. Prints now leave
