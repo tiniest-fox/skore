@@ -19,5 +19,6 @@ packages/vitest/src/report.test.ts
 test/prints.test.ts
 test/rspec.test.ts
 test/stages.test.ts
+test/stryker.test.ts
 test/sync.test.ts
 test/unseen.test.ts
