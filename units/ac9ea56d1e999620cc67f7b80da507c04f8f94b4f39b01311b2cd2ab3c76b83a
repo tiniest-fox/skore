@@ -1,3 +1,4 @@
+test/prints.test.ts
 test/rspec.test.ts
 test/stages.test.ts
 test/sync.test.ts
