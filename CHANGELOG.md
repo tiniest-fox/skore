@@ -15,6 +15,13 @@ each part works today.
   can then miss, and how to run `tsx` so that it does not. **Every existing print is
   discarded**, so each test file runs once more on a tree it has not passed on. Stryker's kill,
   timeout and dry-run records, which rest on prints, are made again too.
+- **A `--sync` run publishes while it works.** About every 30 seconds, where a test file or an
+  unclaimed stage has passed since the last time, it publishes the unit proofs and passes so
+  far to `refs/skore/trees/<tree>`. A run on another machine, on exactly the same files, then
+  skips what a killed run had published. Before, a killed run shared nothing. Prints are still
+  published only after the run.
+- **The documentation says what is all or nothing:** a slow test file, and a script that starts
+  vitest itself. Split the first, and give skore the `vitest` command in place of the second.
 - **A mutation run starts faster.** Every print names Node's own binary, over 100 MB, and each
   Stryker process hashed it again for each test file it looked up. Each process now hashes it
   once.

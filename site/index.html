@@ -391,6 +391,22 @@
             it passed on this exact tree before.
           </p>
           <p>
+            Both are all or nothing. A run killed partway through one starts it again from the
+            beginning:
+          </p>
+          <ul>
+            <li>
+              A test file counts only once every test in it has finished and none failed. Split a
+              slow test file into several, so less of it is lost.
+            </li>
+            <li>
+              A script that starts vitest itself, or a command such as npx vitest, is a stage no
+              plugin claims: one pass covers all its tests, and any change to the tree runs them
+              all. Give skore the vitest command directly, as <code>skore -- vitest run</code> or as
+              a pnpm script that starts with vitest.
+            </li>
+          </ul>
+          <p>
             The tree is the checkout's files as git write-tree would hash them: committed or not,
             untracked included, ignored files left out.
           </p>
@@ -568,6 +584,13 @@
               the tree it is about to run.
             </li>
             <li>
+              During the run, about every 30 seconds, where a test file or an unclaimed stage has
+              passed since the last time, it publishes the unit proofs and passes so far. So where a
+              run is killed, even by force, a run on another machine skips what the killed one had
+              published, on exactly the same files. Prints are published only after the run, so a
+              killed run shares none, and a tree with any change starts without them.
+            </li>
+            <li>
               After the run, whatever its exit code, it publishes what the run kept: the merge of
               what the remote held and what the store holds. A push is never forced.
             </li>
@@ -599,9 +622,15 @@
           <h3>When the remote cannot be reached</h3>
           <p>
             Syncing never fails a run. Each git call is given 10 seconds, so a remote that cannot be
-            reached, does not answer or refuses the push costs at most that. The run says so in one
-            line on stderr, and ends with its own exit code. A run that could not fetch does not
-            publish either, and a run outside git does neither.
+            reached as the run starts costs at most that. The run says so in one line on stderr, and
+            ends with its own exit code. A run that could not fetch does not publish either, and a
+            run outside git does neither.
+          </p>
+          <p>
+            A publish during the run holds up no test. If one fails, skore publishes no more until
+            the run ends, then tries once more, and says that it did not sync only if that fails
+            too. A remote that stops answering during the run can delay its end by 10 seconds twice:
+            for a publish in progress, and for the last one.
           </p>
           <pre
             class="term"
@@ -624,7 +653,8 @@
                   <a class="optlink" href="#opt-sync"><code>--sync &lt;remote&gt;</code></a>
                 </td>
                 <td>
-                  fetch records from this git remote before the run, and publish them to it after
+                  fetch records from this git remote before the run, and publish them to it during
+                  and after
                 </td>
               </tr>
               <tr>
@@ -1268,7 +1298,8 @@
             <h3>--sync <span class="arg">&lt;remote&gt;</span></h3>
             <div>
               <p>
-                Fetch records from this git remote before the run, and publish them to it after.
+                Fetch records from this git remote before the run, and publish them to it during and
+                after.
               </p>
               <p class="meta">
                 default: no syncing · task: <a href="#sync">Share records between machines</a>

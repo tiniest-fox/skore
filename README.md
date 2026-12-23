@@ -31,6 +31,15 @@ killed keeps every test file it proved, and the next run on the same tree skips 
 A stage that no runner plugin claims, such as `oxlint` or `tsc`, is skipped whole when it
 passed on this exact tree before (a **pass**).
 
+Both are all or nothing. A run killed partway through one starts it again from the beginning:
+
+- **A test file** counts only once every test in it has finished and none failed. Split a slow
+  test file into several, so less of it is lost.
+- **A script that starts vitest itself**, or a command such as `npx vitest`, is a stage no
+  plugin claims: one pass covers all its tests, and any change to the tree runs them all. Give
+  skore the `vitest` command directly, as `skore -- vitest run` or as a pnpm script that starts
+  with `vitest`.
+
 The **tree** is the checkout's files as `git write-tree` would hash them: committed or
 not, untracked included, ignored files left out.
 
@@ -132,7 +141,7 @@ made where `CI` was not set.
 --parallel             start consecutive unclaimed stages together
 --keep-going           run every claimed stage after a failure
 --store <dir>          where records are kept (default: <git common dir>/skore)
---sync <remote>        fetch records from this git remote before the run, and publish them to it after
+--sync <remote>        fetch records from this git remote before the run, and publish them to it during and after
 ```
 
 Each claimed stage keeps its records under a **label**. By default the label is the plugin,
@@ -172,6 +181,12 @@ holds. So a branch in a fresh sandbox skips every test file its changes did not 
 the prints CI made on `main`, and a tree that already ran somewhere skips whole. Syncing is
 off without `--sync`.
 
+skore also publishes during the run: about every 30 seconds, where a test file or an
+unclaimed stage has passed since the last time, it publishes the unit proofs and passes so
+far. So where a run is killed, even by force, a run on another machine skips what the killed one
+had published, on exactly the same files. Prints are published only after the run, so a killed
+run shares none, and a tree with any change starts without them.
+
 The records travel as git refs, each a commit pushed without force:
 
 | Ref                                       | What it holds                                                                          |
@@ -192,9 +207,14 @@ trimmed. Where another machine pushed first, the publish fetches again, merges, 
 once more; if that fails too, it gives up until the next run.
 
 Syncing never fails a run. Each git call is given 10 seconds, so a remote that cannot be
-reached, does not answer or refuses the push costs at most that. The run says so in one line
-on stderr, and ends with its own exit code. A run that could not fetch does not publish
-either, and a run outside git does neither.
+reached as the run starts costs at most that. The run says so in one line on stderr, and ends
+with its own exit code. A run that could not fetch does not publish either, and a run outside
+git does neither.
+
+A publish during the run holds up no test. If one fails, skore publishes no more until the run
+ends, then tries once more, and says that it did not sync only if that fails too. A remote that
+stops answering during the run can delay its end by 10 seconds twice: for a publish in progress,
+and for the last one.
 
 ```
 skore: did not sync with origin: git ls-remote took longer than 10s

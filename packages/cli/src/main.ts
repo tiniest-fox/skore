@@ -5,8 +5,9 @@
 //   skore changed [--select <file>]     what `--related` counts as changed; runs nothing
 //
 // With `--sync <remote>`, the run fetches the records it reads from that git remote before
-// it starts, and publishes what it keeps to it after it ends, whatever its exit code (see
-// `sync.ts`). A sync that cannot happen says so in one line, and the run goes on.
+// it starts, publishes the test files and commands that passed to it as it goes, and publishes
+// everything it keeps after it ends, whatever its exit code (see `sync.ts`). A sync that cannot
+// happen says so in one line, and the run goes on.
 //
 // Run it from the root of the checkout: every unit is named from the directory it starts in.
 
@@ -15,7 +16,14 @@ import { join } from "node:path"
 import { printKey, unitKey } from "@skore/core/keys"
 import type { Related, Stage } from "@skore/core/plugin"
 import { openStore, type Store, storeDir } from "@skore/core/store"
-import { fetchShared, notSynced, publishShared, type Shared } from "@skore/core/sync"
+import {
+  fetchShared,
+  notSynced,
+  PUBLISH_EVERY_MS,
+  publishDuring,
+  publishShared,
+  type Shared,
+} from "@skore/core/sync"
 import { branchBase, holdsTree, topLevel, workingTree } from "@skore/core/tree"
 import { labelOf } from "./label.ts"
 import { changesOf, NO_SELECTION, selectionOf } from "@skore/vitest/related"
@@ -23,7 +31,7 @@ import { type Parsed, parse, USAGE, VALUED } from "./options.ts"
 import { PLUGINS, RESOLVERS } from "./plugins.ts"
 import { Refused } from "./refused.ts"
 import { resolveAll } from "./resolve.ts"
-import { run, stagePassKey } from "./run.ts"
+import { run, type RunOptions, stagePassKey } from "./run.ts"
 
 /**
  * Node's warning that `stripTypeScriptTypes` is experimental, which a confined edit's
@@ -40,6 +48,13 @@ const variable = (name: string): string | undefined => {
   const value = process.env[name]
   return value === undefined || value === "" ? undefined : value
 }
+
+/**
+ * How long a `--sync` run waits between publishes. The variable is for skore's own tests,
+ * which cannot wait that long, and is not an option.
+ */
+const publishEveryMs = (): number =>
+  Number(variable("SKORE_TEST_PUBLISH_EVERY_MS")) || PUBLISH_EVERY_MS
 
 /** What a pass of the whole run is kept by, for `--related` to measure from next time. */
 const runName = (commands: readonly string[]): string => `run\n${commands.join("\n")}`
@@ -154,7 +169,7 @@ const main = async (args: readonly string[]): Promise<number> => {
     if (why === undefined) shared = at
     else process.stderr.write(notSynced(parsed.sync, why))
   }
-  const code = await run(stages, {
+  const options: RunOptions = {
     root,
     store,
     tree,
@@ -170,7 +185,11 @@ const main = async (args: readonly string[]): Promise<number> => {
     related,
     explain: parsed.explain,
     top: parsed.top,
-  })
+  }
+  const running = (): Promise<number> => run(stages, options)
+  const code = await (shared === undefined
+    ? running()
+    : publishDuring(shared, { ...keys, tree }, publishEveryMs(), running))
   if (code === 0 && tree !== undefined) await store.passedOn(name, root, tree)
   if (shared !== undefined) {
     const why = await publishShared(shared, { ...keys, tree })
