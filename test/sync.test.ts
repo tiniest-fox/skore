@@ -3,12 +3,21 @@
 // pass line gives, the refs the remote holds, and what a run said on stderr.
 
 import { spawnSync } from "node:child_process"
-import { mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { setTimeout as sleep } from "node:timers/promises"
 import { describe, expect, it } from "vitest"
 import { SYNC_TIME_LIMIT_MS } from "../packages/core/src/sync.ts"
-import { CLI, linkModules, project, skore } from "./support/project.ts"
+import { CLI, lines, linkModules, project, skore, startSkore } from "./support/project.ts"
 
 const FILES: Record<string, string> = {
   "package.json": `${JSON.stringify({
@@ -44,8 +53,10 @@ const counts = (out: string): string =>
   /^✓ .* — test files: (\d+ ran, \d+ already proven(?: \(\d+ by print\))?)$/m.exec(out)?.[1] ?? out
 
 /** A project committed on `main` and pushed to a bare repository of its own, its `origin`. */
-const published = (): { readonly host: string; readonly origin: string } => {
-  const host = project(FILES, true)
+const published = (
+  files: Readonly<Record<string, string>> = FILES,
+): { readonly host: string; readonly origin: string } => {
+  const host = project(files, true)
   const origin = realpathSync(mkdtempSync(join(tmpdir(), "skore-origin-")))
   git(origin, "init", "-q", "--bare")
   git(host, "branch", "-M", "main")
@@ -206,5 +217,105 @@ describe("skore --sync", () => {
     expect(new Set(made).size).toBeGreaterThan(3)
     // The racing publish is the merged commit's parent: nothing was forced over it.
     expect(git(origin, "rev-list", "--count", ref)).toBe("2")
+  })
+})
+
+/** Publishes this often during a run, in place of every 30 seconds. */
+const OFTEN = { SKORE_TEST_PUBLISH_EVERY_MS: "50" }
+
+/** `FILES`, and a test file that ends only once the file `WAIT_FOR` names exists. */
+const WAITING: Record<string, string> = {
+  ...FILES,
+  "vitest.config.js": `export default { test: { include: ["*.test.js"], testTimeout: 600_000, maxWorkers: 2 } }\n`,
+  "waits.test.js": `import { existsSync } from "node:fs"
+import { test } from "vitest"
+test("waits", async () => {
+  const path = process.env.WAIT_FOR
+  while (path && !existsSync(path)) await new Promise((done) => setTimeout(done, 20))
+})
+`,
+}
+
+/** What the tree ref of the bare repository `origin` holds: its passes, and its proven units. */
+const sharedOn = (
+  origin: string,
+): { readonly passes: number; readonly units: readonly string[] } => {
+  const ref = git(origin, "for-each-ref", "--format=%(refname)", "refs/skore/trees/")
+  if (ref === "") return { passes: 0, units: [] }
+  const paths = git(origin, "ls-tree", "-r", "--name-only", ref).split("\n")
+  return {
+    passes: paths.filter((p) => p.startsWith("passes/")).length,
+    units: paths
+      .filter((p) => p.startsWith("units/"))
+      .flatMap((p) => git(origin, "show", `${ref}:${p}`).split("\n")),
+  }
+}
+
+/** Has `origin` refuse its first `times` pushes from now on; the file that gets a line for each push. */
+const refusing = (origin: string, times: number): string => {
+  const log = join(mkdtempSync(join(tmpdir(), "skore-pushes-")), "log")
+  const hook = `#!/bin/sh\necho push >> "${log}"\n[ "$(wc -l < "${log}")" -gt ${String(times)} ]\n`
+  // No git template here, so the repository was made with no `hooks`.
+  mkdirSync(join(origin, "hooks"))
+  writeFileSync(join(origin, "hooks", "pre-receive"), hook, { mode: 0o755 })
+  return log
+}
+
+describe("skore --sync, while it runs", () => {
+  it("publishes what has passed, so another clone skips it once the run is killed", async () => {
+    const { host, origin } = published(WAITING)
+    const killed = startSkore(host, ["--sync", "origin", "pnpm lint", "pnpm test"], {
+      ...OFTEN,
+      WAIT_FOR: join(origin, "never"),
+    })
+    const ended = new Promise((done) => killed.on("exit", done))
+    while (sharedOn(origin).units.length < 3) {
+      // oxlint-disable-next-line no-await-in-loop -- polls until the finished files are shared
+      await sleep(50)
+    }
+    // The whole run at once, with no time to publish, as a check's timeout ends one.
+    process.kill(-(killed.pid ?? 0), "SIGKILL")
+    await ended
+    const shared = sharedOn(origin)
+    expect(shared.passes).toBe(1)
+    expect(shared.units.toSorted()).toEqual(["a.test.js", "b.test.js", "c.test.js"])
+    // Prints wait for the end, which this run never reached.
+    expect(kindsOf(origin)).toEqual(["refs/skore/trees/<key>"])
+
+    const second = cloneOf(origin, "second")
+    const resumed = skore(second, ["--sync", "origin", "pnpm lint", "pnpm test"])
+    expect(resumed.status).toBe(0)
+    expect(resumed.stdout).toContain("✓ pnpm lint — passed on this tree before")
+    expect(counts(resumed.stdout)).toBe("1 ran, 3 already proven")
+  })
+
+  it("stops at the first refused push, and says once that it did not sync, with the run's own exit code", () => {
+    const { host, origin } = published(WAITING)
+    const pushes = refusing(origin, 100)
+    // `waits.test.js` ends after the first push, and more passes come due after it.
+    const args = ["--sync", "origin", "pnpm lint", "pnpm test", "sleep 0.5"]
+    const env = { ...OFTEN, WAIT_FOR: pushes }
+    const passed = skore(host, args, env)
+    expect(passed.status).toBe(0)
+    expect(unsynced(passed.stderr)).toEqual([expect.stringMatching(/^skore: did not sync with/)])
+    // One during the run, and one after it.
+    expect(lines(pushes)).toHaveLength(2)
+
+    const failed = skore(host, [...args, "sleep 0.5 && exit 3"], env)
+    expect(failed.status).toBe(1)
+    expect(unsynced(failed.stderr)).toHaveLength(1)
+  })
+
+  it("says nothing of a publish that failed during the run where the last one lands", () => {
+    const { host, origin } = published(WAITING)
+    const pushes = refusing(origin, 1)
+    const ran = skore(host, ["--sync", "origin", "pnpm lint", "pnpm test"], {
+      ...OFTEN,
+      WAIT_FOR: pushes,
+    })
+    expect(ran.status).toBe(0)
+    expect(existsSync(pushes)).toBe(true)
+    expect(unsynced(ran.stderr)).toEqual([])
+    expect(sharedOn(origin)).toMatchObject({ passes: 1, units: { length: 4 } })
   })
 })
