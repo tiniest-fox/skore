@@ -4,6 +4,9 @@
 // `SKORE_TEST_STRYKER`. Run `pnpm build` first. Before the flows, the project imports the
 // plugin as a Stryker config names it, `@tiniestfox/skore/stryker.mjs`.
 //
+// Of the Stryker flows it runs two, which load the packed plugin into Stryker, reuse, and rerun
+// after an edit: `pnpm verify` has just run them all from source. `--full` runs them all here.
+//
 // Installed under `node_modules` is where Node refuses to strip types, so a bundle that
 // still reached for a `.ts` file fails here and nowhere else.
 
@@ -46,13 +49,15 @@ try {
   )
   if (names.trim() !== "TestRunner skore, Reporter skore")
     throw new Error(`@tiniestfox/skore/stryker.mjs declares ${names.trim() || "no plugins"}`)
-  const ran = spawnSync("pnpm", ["exec", "vitest", "run", "--project", "flows"], {
+  const flows = ["--project", "flows", "--project", "stryker"]
+  const ran = spawnSync("pnpm", ["exec", "vitest", "run", ...flows], {
     cwd: ROOT,
     stdio: "inherit",
     env: {
       ...process.env,
       SKORE_TEST_CLI: join(dir, "node_modules", ".bin", "skore"),
       SKORE_TEST_STRYKER: join(dir, "node_modules", "@tiniestfox", "skore", "stryker.mjs"),
+      SKORE_TEST_STRYKER_FEW: process.argv.includes("--full") ? "" : "1",
     },
   })
   process.exitCode = ran.status ?? 1

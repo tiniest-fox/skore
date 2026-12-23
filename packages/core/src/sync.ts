@@ -19,6 +19,10 @@
 // each print was last published, which is when a publishing run last made, adopted or skipped
 // on it. Tree refs are never trimmed.
 //
+// **A run also publishes while it works** (`publishDuring`), so one that is killed has shared
+// what it proved: the tree ref alone, since a print is made from the runner's whole
+// recording, which is there only once the stages end.
+//
 // **Syncing never fails a run.** Every git call is bounded by `SYNC_TIME_LIMIT_MS`, and a
 // sync that cannot finish answers why, for the caller to say in one line and carry on.
 
@@ -505,6 +509,45 @@ export const publishShared = async (
   } catch (error) {
     if (error instanceof Stopped) return error.message
     throw error
+  }
+}
+
+/** How long a run waits between one publish of its tree ref and the next. */
+export const PUBLISH_EVERY_MS = 30_000
+
+/**
+ * Do `work`, publishing the tree ref of `tree` every `everyMs` until it ends. A publish that
+ * finds nothing new since the last pushes nothing, two never overlap, and the first that fails
+ * is the last. A failure goes unsaid: the publish the caller makes once this ends tries again,
+ * and says why where it fails too. This ends only once a publish in progress has.
+ */
+export const publishDuring = async <A>(
+  at: Shared,
+  keys: {
+    readonly tree: string | undefined
+    readonly units: readonly string[]
+    readonly passes: readonly string[]
+  },
+  everyMs: number,
+  work: () => Promise<A>,
+): Promise<A> => {
+  const ended = new AbortController()
+  const waited = (): Promise<boolean> =>
+    delay(everyMs, true, { signal: ended.signal }).catch(() => false)
+  const published = (): Promise<boolean> =>
+    publishShared(at, { ...keys, prints: [] }).then(
+      (why) => why === undefined,
+      () => false,
+    )
+  const publishing = (async () => {
+    // oxlint-disable-next-line no-await-in-loop -- one publish at a time, each after a wait
+    while ((await waited()) && (await published()));
+  })()
+  try {
+    return await work()
+  } finally {
+    ended.abort()
+    await publishing
   }
 }
 

@@ -3,7 +3,8 @@
 # description: >
 #   Runs everything `pnpm verify` runs — formatting, types, lint, dead code and tests —
 #   then `pnpm test:packed`, which builds the npm package, installs it into a project
-#   of its own and runs the flow tests against that install. Both run through this
+#   of its own and runs the flow tests against that install, with two of the Stryker
+#   flows, which `pnpm verify` runs in full. Both run through this
 #   checkout's own skore, so a test file already proven, on this tree or by its print,
 #   here or on another machine that syncs with `origin`, is skipped, and a stage that
 #   passed on this tree is not run again; only the package is built every time. It names
@@ -17,7 +18,7 @@
 # every change is also a run of the change. A change that breaks the runner fails here, which
 # is the answer we want; one that makes it wrongly skip a file is what GitHub's `checks.yml`
 # catches on `main`, because a push there runs `pnpm verify:full` and `pnpm test:packed:full`,
-# with no skore in between.
+# with no skore in between, and with every Stryker flow against the package.
 #
 # skore keeps its own unit proofs and prints under the git common directory, which only the
 # worktrees of one clone share. `--sync origin` carries them between clones and machines, as

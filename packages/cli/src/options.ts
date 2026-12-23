@@ -24,7 +24,7 @@ options:
   --parallel             start consecutive unclaimed stages together
   --keep-going           run every claimed stage after a failure
   --store <dir>          where records are kept (default: <git common dir>/skore)
-  --sync <remote>        fetch records from the git remote before the run, and publish them to it after`
+  --sync <remote>        fetch records from the git remote before the run, and publish them to it during and after`
 
 /** What the arguments ask for. */
 export interface Parsed {
