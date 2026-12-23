@@ -1,4 +1,5 @@
 packages/stryker/src/plugin.test.ts
+test/prints.test.ts
 test/rspec.test.ts
 test/stages.test.ts
 test/stryker.test.ts
