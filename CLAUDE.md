@@ -54,9 +54,9 @@ entry there, and a path chosen by `import.meta.url`'s extension, as
 not ship. A file that is not TypeScript keeps its name in both places. `pnpm test:packed` is what catches it.
 
 **Raise `RECORDING_FORMAT` (`packages/core/src/recording/types.ts`) whenever the hook
-starts accepting something it used to doubt.** A print is trusted on any tree, so a print
-made under a looser rule must never be read by a stricter one. Leaving out a file of
-skore's own does not count.
+starts accepting something it used to doubt, or doubting something it used to accept.** A
+print is trusted on any tree, so a print made under a looser rule must never be read by a
+stricter one. Leaving out a file of skore's own does not count.
 
 **Changing how a label is built (`packages/cli/src/label.ts`) discards every record kept
 under the old labels.** Say so in the change. So does renaming a ref of the shared store, or

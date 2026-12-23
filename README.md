@@ -64,6 +64,24 @@ command in its script, so `execSync("git init -q", { cwd: tmp })` needs only `--
 script with a variable, a glob, `cd`, an assignment or more than one Node command in it, or
 any other shell, is judged as one tool: `sh` through `exec` or `shell:`, and the shell's own
 name through `-c`.
+
+A Node process the test starts records what it reads itself, but some code runs where the
+hook cannot see its reads. A test file keeps no print when a process it starts:
+
+- runs vitest, as `vitest run` or through `startVitest`;
+- starts a worker thread;
+- loads a file with `--require` or `--loader`, or with an `--import` that `NODE_OPTIONS`
+  names before the hook's own;
+- calls `module.register`, which counts in the test file's own process and in vitest's main
+  process too.
+
+The last two cost no print where the file or the hooks come from an installed package that a
+lockfile covers, as those of `tsx` do. The print then assumes that the package is what the
+lockfile says, and does not record what the package reads of the project that early. So a
+test that runs `tsx main.ts` can be skipped wrongly after a change to a `tsconfig.json`, or
+to a file one extends, except the `tsconfig.json` in the directory vitest runs in, which every
+print names. Run `node --import tsx main.ts` instead, and the print names those files.
+
 The hook does not record environment variables, the clock or randomness, so a test whose
 result depends on one of them can be skipped wrongly. It also leaves out one file: the random
 token Vitest 5 keeps for each machine, `vitest/.vitest-secret-token` under the user's data

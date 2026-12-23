@@ -5,6 +5,16 @@ each part works today.
 
 ## Unreleased
 
+- **A test is no longer skipped wrongly when a process it starts reads files where skore cannot
+  see them.** A test file now keeps no print when such a process runs vitest, or loads a file of
+  the project's own with `--require`, `--loader`, or an `--import` that `NODE_OPTIONS` names
+  before skore's hook. The same goes for `module.register` with hooks of the project's own,
+  there or in the test's own process. Before, a change to a file only that code read left the
+  test skipped. `--explain` names the reason. Files and hooks from an installed package that a
+  lockfile covers, such as those of `tsx`, still cost no print; `README.md` says what a print
+  can then miss, and how to run `tsx` so that it does not. **Every existing print is
+  discarded**, so each test file runs once more on a tree it has not passed on. Stryker's kill,
+  timeout and dry-run records, which rest on prints, are made again too.
 - **A `--sync` run publishes while it works.** About every 30 seconds, where a test file or an
   unclaimed stage has passed since the last time, it publishes the unit proofs and passes so
   far to `refs/skore/trees/<tree>`. A run on another machine, on exactly the same files, then

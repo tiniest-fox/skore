@@ -57,9 +57,10 @@ export interface Script {
  * - `gitconfig` — a `git config --global` read answers what it answered before: the
  *   global file, or under a runner that pins `GIT_CONFIG_GLOBAL`, nothing
  * - `lockfile` — what a package manager installed is its lockfile: a native addon's own
- *   reads, a dependency's directory linked or copied whole, and in a print every file
- *   under `node_modules/.pnpm/`, are the lockfile's bytes — except in the print a `file:`
- *   or `link:` dependency's entry and `.pnpm/node_modules/`, whose bytes it does not pin
+ *   reads, those of an installed `--require` file or of `module.register` hooks, a
+ *   dependency's directory linked or copied whole, and in a print every file under
+ *   `node_modules/.pnpm/`, are the lockfile's bytes — except in the print a `file:` or
+ *   `link:` dependency's entry and `.pnpm/node_modules/`, whose bytes it does not pin
  * - `ps` — `ps` reports processes, never files, so its binary is all of it that can change
  * - `tmpdir` — a write anywhere under `os.tmpdir()` belongs to the test, not only one
  *   inside a directory it made
@@ -77,7 +78,7 @@ export type Assumption = (typeof ASSUMPTIONS)[number]
  * the looser rules carries nothing that says so, and without a new key a doubting run
  * would still skip on it. A print under an old number is never read again.
  */
-export const RECORDING_FORMAT = 4
+export const RECORDING_FORMAT = 5
 
 /** The files a package manager reads its whole install from, in the order it prefers. */
 export const LOCKFILES = [

@@ -15,7 +15,9 @@
 // - **a process a test file started**, and every one that process starts in turn — its
 //   family — which appends what it reads and doubts to a log the test file folds into its
 //   own recording when it finishes. A line at a time, so a child killed mid-test has
-//   already said what it read. A Node child is accepted only once it has said it loaded.
+//   already said what it read. A Node child is accepted only once it has said it loaded, and
+//   not where it runs a test runner, or runs code of the project's before this hook or in a
+//   thread of Node's own: `--require`, `--loader`, `module.register`.
 //
 // What it writes is decoded by `recording/decode.ts`. **A test file's call it cannot account
 // for is written as `unsure`**, and a unit with that is run every time: every `fs` function
@@ -29,9 +31,9 @@ import { createHash, randomUUID } from "node:crypto"
 import type { Stats } from "node:fs"
 import type { Server } from "node:net"
 import { Session } from "node:inspector"
-import { registerHooks, syncBuiltinESMExports } from "node:module"
+import { createRequire, findPackageJSON, registerHooks, syncBuiltinESMExports } from "node:module"
 import { basename, delimiter, dirname, isAbsolute, join, resolve, sep } from "node:path"
-import { fileURLToPath } from "node:url"
+import { fileURLToPath, pathToFileURL } from "node:url"
 import { promisify } from "node:util"
 import { factValueWith } from "../recording/facts.ts"
 import { keepsText, storeEntryWith } from "../recording/rules.ts"
@@ -53,6 +55,7 @@ import { profilesFrom } from "./profile.ts"
 const childProcess = process.getBuiltinModule("node:child_process")
 const dgram = process.getBuiltinModule("node:dgram")
 const fs = process.getBuiltinModule("node:fs")
+const nodeModule = process.getBuiltinModule("node:module")
 const net = process.getBuiltinModule("node:net")
 const os = process.getBuiltinModule("node:os")
 const workerThreads = process.getBuiltinModule("node:worker_threads")
@@ -1106,6 +1109,100 @@ const patchAddons = (): void => {
   })
 }
 
+/**
+ * The file an `import` of `specifier` from `from` reaches, or for a package's name its
+ * `package.json`: enough to tell whether it is installed. A `#` name is the importer's own.
+ */
+const importedFile = (specifier: string, from: string): string | undefined => {
+  if (specifier.startsWith("#")) return fileURLToPath(from)
+  if (/^\.{0,2}\//.test(specifier)) return fileURLToPath(new URL(specifier, from))
+  if (URL.canParse(specifier)) return fileURLToPath(specifier)
+  return findPackageJSON(specifier, from)
+}
+
+/** Code that runs where no patch here sees what it reads, and how it was asked for. */
+interface Unseen {
+  readonly how: string
+  readonly path: string | undefined
+}
+
+/** `path` is `undefined` where it cannot be resolved, which counts as not installed. */
+const unseen = (how: string, find: () => string | undefined): Unseen => {
+  try {
+    const path = find()
+    return { how, path: path === undefined ? undefined : realpathSync(path) }
+  } catch {
+    return { how, path: undefined }
+  }
+}
+
+/**
+ * Such code is accepted only from an installed package, on the lockfile, as a native addon
+ * is: `tsx` starts this way. What an installed one reads of the project stays unrecorded.
+ */
+const noteUnseen = ({ how, path }: Unseen): void => {
+  if (path !== undefined && installed(path)) fromLockfile(path)
+  else doubt(`${how}, whose reads the hook cannot see`)
+}
+
+/** The words of a `NODE_OPTIONS` value, split and unquoted as Node does. */
+const optionWords = (text: string): readonly string[] =>
+  [...text.matchAll(/(?:[^ "]|"(?:\\.|[^"\\])*")+/g)].map(([word]) =>
+    word.replace(/"((?:\\.|[^"\\])*)"/g, (_, quoted: string) => quoted.replace(/\\(.)/g, "$1")),
+  )
+
+/** The value of each option in `words` that `name` matches, with the option. */
+const valuesOf = (words: readonly string[], name: RegExp): readonly (readonly [string, string])[] =>
+  words.flatMap((word, at) => {
+    const [option = "", ...value] = word.split("=")
+    if (!name.test(option.replaceAll("_", "-"))) return []
+    return [[option, value.length > 0 ? value.join("=") : (words[at + 1] ?? "")] as const]
+  })
+
+/**
+ * What ran in this process before the hook did, or runs in the thread Node starts for
+ * `--loader`: each `--require`, which Node lists however it was given, and each `--import`
+ * that `NODE_OPTIONS` names before the hook. One on the command line runs after it.
+ */
+const loadedUnseen = (): readonly Unseen[] => {
+  const base = pathToFileURL(`${process.cwd()}${sep}`).href
+  const required: unknown = Reflect.get(process, "_preload_modules")
+  const words = optionWords(process.env["NODE_OPTIONS"] ?? "")
+  const hook = words.indexOf(IMPORT)
+  const imports = [
+    ...valuesOf(hook === -1 ? words : words.slice(0, hook), /^--import$/),
+    ...valuesOf([...process.execArgv, ...words], /^--(?:experimental-)?loader$/),
+  ]
+  return [
+    ...(Array.isArray(required) ? required.map(String) : ["an unknown file"]).map((name) =>
+      unseen(`loaded \`${name}\` with \`--require\``, () => createRequire(base).resolve(name)),
+    ),
+    ...imports.map(([option, name]) =>
+      unseen(`loaded \`${name}\` with \`${option}\``, () => importedFile(name, base)),
+    ),
+  ]
+}
+
+/**
+ * Every `module.register` call in this process, from the moment the hook loaded as `addons`
+ * is: the hooks it names run in a thread of their own, which this hook does not record.
+ */
+const registered: Unseen[] = []
+
+const patchRegister = (): void => {
+  wrap(nodeModule, "register", ([specifier, parent, options]) => {
+    const given = parent instanceof URL || typeof parent === "string" ? parent : undefined
+    const from = given ?? optionsOf(parent)["parentURL"] ?? optionsOf(options)["parentURL"]
+    const name = String(specifier)
+    const call = unseen(`called \`module.register\` with \`${name}\``, () =>
+      importedFile(name, String(from)),
+    )
+    registered.push(call)
+    if (member !== undefined) noteUnseen(call)
+  })
+  syncBuiltinESMExports()
+}
+
 const LOOPBACK = /^(?:localhost|127\.\d+\.\d+\.\d+|::1|::ffff:127\.\d+\.\d+\.\d+)$/
 
 /** Whether any process in this one's family — its children, its parent's — listens on `at`. */
@@ -1478,6 +1575,7 @@ const finish = (): void => {
     carry(script.scriptId, { path, fresh: true, id: script.scriptId, generated, uncalled })
   }
   for (const addon of addons) noteAddon(addon)
+  for (const call of registered) noteUnseen(call)
   const facts = factsNow()
   recordings ??= {
     name: `unit-${String(process.pid)}-${String(workerThreads.threadId)}-${randomUUID().slice(0, 8)}`,
@@ -1619,6 +1717,7 @@ const recordRunner = (): void => {
         if (existsSync(source)) noteModule(source)
         else doubt(`loaded ${path}, compiled from ${source}, which is not there`)
     }
+    for (const call of registered) noteUnseen(call)
     note(process.execPath, "content")
     // The compiler options the runner's transform reads off disk where no patch here sees
     // it; one of them changes what a class field is, and so what a test observes.
@@ -1644,6 +1743,7 @@ const recordMember = (log: string): void => {
   member = { unsure: undefined, assumes: new Set(), temps: inheritedTemps(), listening: new Set() }
   recorder = member
   append(log, ["loaded", SPAWN ?? ""])
+  for (const early of loadedUnseen()) noteUnseen(early)
   // Every module Node's loader loads, through the load hook rather than the debugger: a
   // test runner's worker evaluates differently with a debugger on from its start.
   registerHooks({
@@ -1653,11 +1753,14 @@ const recordMember = (log: string): void => {
     },
   })
   once("addons", patchAddons)
+  once("register", patchRegister)
   // A test runner a test started records by the runner's rules, which its own prints are
   // made of, and its worker from its claim, as any worker does: one patched from its start
   // reads the modules its runner hands it from the temp directory, where a fact about them
-  // never holds again. What either reads still reaches the family's log.
-  if (isRunner || isWorker) return
+  // never holds again. So what its test files read through `fs` never reaches the family's
+  // log, and the test file that started it is unsure.
+  if (isRunner || isWorker)
+    return doubt(`ran the test runner ${process.argv[1] ?? ""}, whose reads the hook cannot see`)
   once("fs", patchFs)
   once("processes", patchProcesses)
   once("network", patchNetwork)
@@ -1677,6 +1780,7 @@ if (first && FAMILY !== undefined && workerThreads.isMainThread) recordMember(FA
 
 if (first && DIR !== undefined) {
   once("addons", patchAddons)
+  once("register", patchRegister)
   Reflect.set(globalThis, API, { claim, finish })
   if (isRunner) recordRunner()
 }
