@@ -1,1 +1,4 @@
+test/rspec.test.ts
 test/stages.test.ts
+test/sync.test.ts
+test/unseen.test.ts
