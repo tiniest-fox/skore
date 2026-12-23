@@ -847,6 +847,35 @@
             tree: one that writes into the project, starts a tool that is not sealed, or opens a
             network connection. Its unit proof still skips it on the same tree.
           </p>
+          <p>
+            A Node process the test starts records what it reads itself, but some code runs where
+            the hook cannot see its reads. A test file also keeps no print when a process it starts:
+          </p>
+          <ul>
+            <li>runs vitest, as <code>vitest run</code> or through <code>startVitest</code>;</li>
+            <li>starts a worker thread;</li>
+            <li>
+              loads a file with <code>--require</code> or <code>--loader</code>, or with an
+              <code>--import</code> that NODE_OPTIONS names before the hook's own;
+            </li>
+            <li>
+              calls <code>module.register</code>, which counts in the test file's own process and in
+              vitest's main process too.
+            </li>
+          </ul>
+          <p>
+            The last two cost no print where the file or the hooks come from an installed package
+            that a lockfile covers, as those of tsx do.
+          </p>
+          <h3>It does not see what tsx reads as it starts.</h3>
+          <p>
+            A print does not record what an installed <code>--require</code> file, loader or set of
+            <code>module.register</code> hooks reads of the project. So a test that runs
+            <code>tsx main.ts</code> can be skipped wrongly after a change to a tsconfig.json, or to
+            a file one extends, except the tsconfig.json in the directory vitest runs in, which
+            every print names. Run <code>node --import tsx main.ts</code> instead, and the print
+            names those files.
+          </p>
           <h3>It does not see environment variables, the clock or randomness.</h3>
           <p>
             The hook does not record them, so a test whose result depends on one of them can be
