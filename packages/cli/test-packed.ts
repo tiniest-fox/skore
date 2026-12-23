@@ -49,7 +49,8 @@ try {
   )
   if (names.trim() !== "TestRunner skore, Reporter skore")
     throw new Error(`@tiniestfox/skore/stryker.mjs declares ${names.trim() || "no plugins"}`)
-  const ran = spawnSync("pnpm", ["exec", "vitest", "run", "--project", "flows"], {
+  const flows = ["--project", "flows", "--project", "stryker"]
+  const ran = spawnSync("pnpm", ["exec", "vitest", "run", ...flows], {
     cwd: ROOT,
     stdio: "inherit",
     env: {

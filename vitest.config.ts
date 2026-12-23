@@ -19,21 +19,34 @@ const env = {
   CI: "",
 }
 
+const STRYKER = "test/stryker.test.ts"
+
+/** A flow under test/ spawns processes and runs real vitest, so it gets a timeout of its own. */
+const flow = { env, testTimeout: 60_000, hookTimeout: 120_000 }
+
 export default defineConfig({
   test: {
     globalSetup: ["./test/support/run-tmpdir.ts"],
-    // A unit test beside the code is pure and fast; a flow under test/ spawns processes and
-    // installs nothing but runs real vitest, so it gets a timeout of its own.
+    // A unit test beside the code is pure and fast; the flows are not. The Stryker flows keep
+    // every core busy by themselves, so they run in a group of their own, after all the rest:
+    // that keeps them to about a minute per `verify`, and makes the whole stage a little longer.
     projects: [
       { test: { name: "unit", include: ["packages/*/src/**/*.test.ts"], exclude, env } },
       {
         test: {
+          ...flow,
           name: "flows",
           include: ["test/**/*.test.ts"],
+          exclude: [...exclude, STRYKER],
+        },
+      },
+      {
+        test: {
+          ...flow,
+          name: "stryker",
+          include: [STRYKER],
           exclude,
-          env,
-          testTimeout: 60_000,
-          hookTimeout: 120_000,
+          sequence: { groupOrder: 1 },
           // Cases that run side by side mostly wait: `support/stryker.ts` bounds what runs.
           maxConcurrency: 20,
         },
