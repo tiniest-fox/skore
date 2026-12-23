@@ -16,6 +16,7 @@ packages/stryker/src/mutant.test.ts
 packages/stryker/src/plugin.test.ts
 packages/vitest/src/plugin.test.ts
 packages/vitest/src/report.test.ts
+test/prints.test.ts
 test/rspec.test.ts
 test/stages.test.ts
 test/sync.test.ts
