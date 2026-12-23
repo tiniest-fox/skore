@@ -3,30 +3,7 @@
 What changed in each version of `@tiniestfox/skore`, newest first. `README.md` says how
 each part works today.
 
-## Unreleased
-
-- **A test is no longer skipped wrongly when a process it starts reads files where skore cannot
-  see them.** A test file now keeps no print when such a process runs vitest, or loads a file of
-  the project's own with `--require`, `--loader`, or an `--import` that `NODE_OPTIONS` names
-  before skore's hook. The same goes for `module.register` with hooks of the project's own,
-  there or in the test's own process. Before, a change to a file only that code read left the
-  test skipped. `--explain` names the reason. Files and hooks from an installed package that a
-  lockfile covers, such as those of `tsx`, still cost no print; `README.md` says what a print
-  can then miss, and how to run `tsx` so that it does not. **Every existing print is
-  discarded**, so each test file runs once more on a tree it has not passed on. Stryker's kill,
-  timeout and dry-run records, which rest on prints, are made again too.
-- **A `--sync` run publishes while it works.** About every 30 seconds, where a test file or an
-  unclaimed stage has passed since the last time, it publishes the unit proofs and passes so
-  far to `refs/skore/trees/<tree>`. A run on another machine, on exactly the same files, then
-  skips what a killed run had published. Before, a killed run shared nothing. Prints are still
-  published only after the run.
-- **The documentation says what is all or nothing:** a slow test file, and a script that starts
-  vitest itself. Split the first, and give skore the `vitest` command in place of the second.
-- **A mutation run starts faster.** Every print names Node's own binary, over 100 MB, and each
-  Stryker process hashed it again for each test file it looked up. Each process now hashes it
-  once.
-
-## 0.6.0 — 2026-12-22
+## 0.6.0 — 2026-12-23
 
 - **`--top <n>`** lists, after the run, the `<n>` files the most test files depend on, with
   how many test files depend on each. It counts every test file whose print still holds,
@@ -35,9 +12,29 @@ each part works today.
 - **A print made on one machine holds on another under Vitest 5.** Vitest keeps a random token
   for each machine, in `vitest/.vitest-secret-token` under the user's data directory, and
   every print depended on it, so `--sync` shared no print between machines. Prints now leave
-  that file out. **Every existing print is discarded**, so each test file runs once more on a
-  tree it has not passed on. Stryker's kill, timeout and dry-run records, which rest on
-  prints, are made again too. (#21)
+  that file out. (#21)
+- **A test is no longer skipped wrongly when a process it starts reads files where skore cannot
+  see them.** A test file now keeps no print when such a process runs vitest, or loads a file of
+  the project's own with `--require`, `--loader`, or an `--import` that `NODE_OPTIONS` names
+  before skore's hook. The same goes for `module.register` with hooks of the project's own,
+  there or in the test's own process. Before, a change to a file only that code read left the
+  test skipped. `--explain` names the reason. Files and hooks from an installed package that a
+  lockfile covers, such as those of `tsx`, still cost no print; `README.md` says what a print
+  can then miss, and how to run `tsx` so that it does not. (#23)
+- **A `--sync` run publishes while it works.** About every 30 seconds, where a test file or an
+  unclaimed stage has passed since the last time, it publishes the unit proofs and passes so
+  far to `refs/skore/trees/<tree>`. A run on another machine, on exactly the same files, then
+  skips what a killed run had published. Before, a killed run shared nothing. Prints are still
+  published only after the run. (#23)
+- **The documentation says what is all or nothing:** a slow test file, and a script that starts
+  vitest itself. Split the first, and give skore the `vitest` command in place of the second. (#23)
+- **A mutation run starts faster.** Every print names Node's own binary, over 100 MB, and each
+  Stryker process hashed it again for each test file it looked up. Each process now hashes it
+  once. (#23)
+
+**Every print kept by 0.5.0 is discarded**, so each test file runs once more on a tree it has
+not passed on. Stryker's kill, timeout and dry-run records, which rest on prints, are made
+again too.
 
 ## 0.5.0 — 2026-12-22
 
